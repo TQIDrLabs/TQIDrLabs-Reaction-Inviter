@@ -2,7 +2,7 @@
 
 # TQIDr Labs Reaction Inviter
 
-[English](README.md) | [Français](README.fr.md) | **Español**
+[English](README.md) | [Français](README.fr.md) | **Español** | [Italiano](README.it.md) | [Deutsch](README.de.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [العربية](README.ar.md)
 
 Extensión de Chrome que invita, desde una Página de Facebook que administras, a las personas que reaccionaron a tus publicaciones a que den «Me gusta» a la Página. Recorre las publicaciones, abre la ventana de reacciones y hace clic en «Invitar» por cada persona que aún no ha sido invitada.
 

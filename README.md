@@ -2,7 +2,7 @@
 
 # TQIDr Labs Reaction Inviter
 
-**English** | [Français](README.fr.md) | [Español](README.es.md)
+**English** | [Français](README.fr.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Deutsch](README.de.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [العربية](README.ar.md)
 
 Chrome extension that invites, from a Facebook Page you manage, the people who reacted to your posts to like the Page. It goes through your posts, opens the reactions window and clicks "Invite" for each person not yet invited.
 
