@@ -16,8 +16,8 @@
     'Invitations réactions': 'Reaction invitations',
     'Extension locale': 'Local extension',
     'Une publication': 'One post',
-    'Clique sur un emoji de réaction de la publication pour ouvrir la liste des personnes ayant réagi. L’extension sélectionne automatiquement « Toutes » si nécessaire, puis parcourt la liste et envoie les invitations disponibles.':
-      'Click a reaction emoji on the post to open the list of people who reacted. The extension automatically selects "All" if needed, then goes through the list and sends the available invitations.',
+    'Ouvre d’abord la liste des réactions de la publication (pas celle d’un commentaire) : clique sur les emojis de réaction sous la publication ou, si ta Page ne les affiche pas, ouvre les statistiques de la publication puis clique sur ses emojis. Laisse cette fenêtre ouverte, puis clique sur le bouton ci-dessous. L’extension sélectionne « Toutes » si besoin, fait défiler la liste jusqu’au bout et invite chaque personne qui peut l’être, jusqu’au maximum fixé dans les réglages avancés.':
+      'First open the reactions list of the post (not of a comment): click the reaction emojis under the post or, if your Page does not show them, open the post\'s insights and click its emojis there. Keep that window open, then click the button below. The extension selects "All" if needed, scrolls the list to the end and invites everyone who can be invited, up to the maximum set in the advanced settings.',
     'Lancer les invitations': 'Start invitations',
     'Toute la Page': 'Whole Page',
     'Ouvre la Page Facebook, puis clique sur le bouton ci-dessous. L’extension repère elle-même les réactions de chaque publication (aucun calibrage), parcourt les publications une à une et envoie les invitations disponibles, jusqu’à la limite choisie ci-dessous. Chaque nouveau lancement réexamine les publications, même déjà visitées.':
@@ -38,8 +38,8 @@
       'to reduce the risk of temporary restrictions by Facebook. This threshold is indicative and not officially guaranteed.',
     'Tu restes libre de poursuivre': 'You are free to continue',
     ', dans les limites imposées par Facebook.': ', within the limits set by Facebook.',
-    'Au plafond, « Reprendre » ajoute le même quota et continue au même endroit, sans recalibrer (tant que l’onglet Facebook n’est pas actualisé). Chaque nouveau lancement réexamine les publications, même déjà visitées. Une prolongation conserve le parcours en cours, sans revenir au début. Sondages exclus ; pause en cas de problème.':
-      'At the limit, "Resume" adds the same quota and continues from the same place, without recalibrating (as long as the Facebook tab is not refreshed). Each new run re-examines the posts, even those already visited. An extension keeps the current run going without going back to the start. Polls are excluded; the run pauses if there is a problem.',
+    'Au plafond, « Reprendre » ajoute le même quota et continue au même endroit, sans recalibrer (tant que l’onglet Facebook n’est pas actualisé). Chaque nouveau lancement réexamine les publications, même déjà visitées. Une prolongation conserve le parcours en cours, sans revenir au début. Sondages inclus, sans jamais toucher au vote ; pause en cas de problème.':
+      'At the limit, "Resume" adds the same quota and continues from the same place, without recalibrating (as long as the Facebook tab is not refreshed). Each new run re-examines the posts, even those already visited. An extension keeps the current run going without going back to the start. Polls are included, without ever touching the vote; the run pauses if there is a problem.',
     'Repère des réactions': 'Reaction detection',
     'Les boutons de réactions sont repérés automatiquement sur chaque publication. Ferme les fenêtres Facebook ouvertes avant de lancer le parcours.':
       'Reaction buttons are detected automatically on each post. Close any open Facebook windows before starting the run.',
@@ -66,6 +66,8 @@
     'Réactions non détectées': 'Reactions not detected',
     'Fenêtres de réactions ouvertes': 'Reaction windows opened',
     'Publications non ouvertes, à revoir': 'Posts not opened, to review',
+    'Sans réaction (0 J’aime), rien à inviter': 'No reactions (0 likes), nobody to invite',
+    'Anomalies (rapport à envoyer)': 'Anomalies (report to send)',
     'La détection des indices visibles est indicative : elle ne garantit pas qu\'un compteur soit exploitable. « Non détectées » ne signifie pas « sans réactions ».':
       'Detection of visible clues is indicative: it does not guarantee that a counter is usable. "Not detected" does not mean "no reactions".',
     'Copier le diagnostic de la session': 'Copy the session diagnostic',
@@ -87,8 +89,66 @@
     'Glisse pour déplacer le panneau': 'Drag to move the panel',
     'Réduire le panneau': 'Collapse the panel', 'Agrandir le panneau': 'Expand the panel',
     'Réduire / agrandir': 'Collapse / expand',
+    'Autoriser le pilotage automatisé par Claude pendant 2 h (tests, 10 invitations au plus par lancement)': 'Allow automated control by Claude for 2 h (tests, at most 10 invitations per run)',
     'Indicateurs de la session': 'Session indicators',
     'Confirmées': 'Confirmed', 'Clics envoyés': 'Clicks sent', 'À revoir': 'To review',
+    "Réactions de la publication en cours": "Reactions of the current post",
+    "Réactions de la session": "Reactions this session",
+    "Invitations envoyées": "Invitations sent",
+    "Invitations envoyées / maximum fixé": "Invitations sent / maximum set",
+    "Invitations envoyées par rapport au maximum fixé": "Invitations sent compared with the maximum set",
+    "Invitations envoyées dont le bouton est bien passé à « Invité(e) » à l’écran.": "Invitations sent whose button did change to \"Invited\" on screen.",
+    "Personnes vues en faisant défiler la liste des réactions de la publication en cours / total de réactions annoncé par Facebook pour cette publication.": "People seen while scrolling the current post's reaction list / total reactions announced by Facebook for this post.",
+    "Cumul de la session : personnes vues dans les listes de réactions / total de réactions annoncé par Facebook.": "Session total: people seen in the reaction lists / total reactions announced by Facebook.",
+    "Publications": "Posts",
+    "Réactions": "Reactions",
+    "Total pour la session": "Session total",
+    "Publication en cours": "Current post",
+    "Publications sans réaction (0 J’aime)": "Posts with no reactions (0 likes)",
+    "Personnes vues en faisant défiler la liste des réactions de la publication en cours / total annoncé par Facebook.": "People seen while scrolling the current post's reaction list / total announced by Facebook.",
+    "Cumul de la session : personnes vues / total annoncé par Facebook.": "Session total: people seen / total announced by Facebook.",
+    "Invitations": "Invitations",
+    "Envoyées, confirmées à l’écran": "Sent, confirmed on screen",
+    "Clics sur « Inviter »": "Clicks on \"Invite\"",
+    "Clics sans confirmation visuelle": "Clicks without visual confirmation",
+    "Maximum fixé": "Maximum set",
+    "Terminées": "Finished",
+    "Recontrôlées (déjà vues lors d’une session passée)": "Rechecked (already seen in a past session)",
+    "Listes de réactions ouvertes": "Reaction lists opened",
+    "Personnes vues par l’extension": "People seen by the extension",
+    "Défilements de listes de réactions": "Reaction list scrolls",
+    "Défilements du fil": "Feed scrolls",
+    "Anomalies et contrôles": "Anomalies and checks",
+    "Publications non ouvertes": "Posts not opened",
+    "Réactions inaccessibles": "Reactions inaccessible",
+    "Sans indice de réaction détecté": "No reaction clue detected",
+    "Temps en arrière-plan (s)": "Time in background (s)",
+    "Total session": "Session total",
+    "en cours": "in progress",
+    "Personnes vues par l’extension dans la liste des réactions de la publication en cours.": "People seen by the extension in the current post's reaction list.",
+    "Personnes vues par l’extension depuis le début de la session.": "People seen by the extension since the session started.",
+    "Fin de la liste : dernière vérification du chargement…": "End of list: final loading check…",
+    "Passer cette publication": "Skip this post",
+    "Réactions analysées": "Reactions analyzed",
+    "Réactions analysées / nombre de réactions de la publication. Le nombre affiché par Facebook sert de repère pendant l’analyse ; à la fin, seules les réactions réellement analysées sont retenues.": "Reactions analyzed / the post's number of reactions. Facebook's displayed number is a guide during the analysis; at the end, only the reactions actually analyzed are kept.",
+    "Réactions analysées depuis le début de la session / total attendu (publications terminées + publication en cours).": "Reactions analyzed since the session started / expected total (finished posts + current post).",
+    "Page masquée par une autre fenêtre : reprise automatique dès qu’elle est de nouveau visible…": "Page hidden by another window: it will resume automatically as soon as it is visible again…",
+    'Publications parcourues': 'Posts browsed',
+    'Réactions vues': 'Reactions seen',
+    'Passées manuellement': 'Skipped manually',
+    'Détails': 'Details',
+    'dont sans réaction (0 J’aime)': 'of which with no reactions (0 likes)',
+    'Fenêtres de réactions ouvertes': 'Reaction windows opened',
+    'Non ouvertes (anomalies)': 'Not opened (anomalies)',
+    'Ignorées par sécurité (sondages)': 'Skipped for safety (polls)',
+    'Indices visibles non reconnus': 'Visible clues not recognized',
+    'Sans indice détecté': 'No clue detected',
+    'Recontrôles (déjà visitées)': 'Rechecks (already visited)',
+    'Publications passées manuellement :': 'Posts skipped manually:',
+    'Sans réaction (0 J’aime)': 'No reactions (0 likes)', 'Anomalies': 'Anomalies', 'Rapport': 'Report', 'Téléchargé ✓': 'Downloaded ✓',
+    'Publications vérifiées qui n’ont aucune réaction (0 J’aime) : il n’y a personne à inviter. Ce n’est pas une anomalie.': 'Checked posts with no reactions (0 likes): nobody to invite. This is not an anomaly.',
+    'Anomalies techniques : clics sans confirmation visuelle, publications impossibles à ouvrir ou dont les réactions sont restées inaccessibles. Le bouton Rapport télécharge le diagnostic (anonymisé) à envoyer.': 'Technical anomalies: clicks without visual confirmation, posts that could not be opened or whose reactions stayed inaccessible. The Report button downloads the (anonymized) diagnostic to send.',
+    'Télécharger le rapport de diagnostic de la session (anonymisé)': 'Download the session diagnostic report (anonymized)',
     'Clics sans confirmation visuelle et publications dont la fenêtre n’a pas pu s’ouvrir.': 'Clicks without visual confirmation and posts whose window could not be opened.',
     'Plafond d’invitations': 'Invitation limit',
     'Progression vers le plafond d’invitations': 'Progress toward the invitation limit',
@@ -225,7 +285,7 @@
     "Invitations réactions": "Invitaciones por reacciones",
     "Extension locale": "Extensión local",
     "Une publication": "Una publicación",
-    "Clique sur un emoji de réaction de la publication pour ouvrir la liste des personnes ayant réagi. L'extension sélectionne automatiquement « Toutes » si nécessaire, puis parcourt la liste et envoie les invitations disponibles.": "Haz clic en un emoji de reacción de la publicación para abrir la lista de personas que reaccionaron. La extensión selecciona automáticamente «Todo» si hace falta, recorre la lista y envía las invitaciones disponibles.",
+    "Ouvre d'abord la liste des réactions de la publication (pas celle d'un commentaire) : clique sur les emojis de réaction sous la publication ou, si ta Page ne les affiche pas, ouvre les statistiques de la publication puis clique sur ses emojis. Laisse cette fenêtre ouverte, puis clique sur le bouton ci-dessous. L'extension sélectionne « Toutes » si besoin, fait défiler la liste jusqu'au bout et invite chaque personne qui peut l'être, jusqu'au maximum fixé dans les réglages avancés.": "Abre primero la lista de reacciones de la publicación (no la de un comentario): haz clic en los emojis de reacción bajo la publicación o, si tu Página no los muestra, abre las estadísticas de la publicación y haz clic en sus emojis. Deja esa ventana abierta y haz clic en el botón de abajo. La extensión selecciona «Todo» si hace falta, desplaza la lista hasta el final e invita a cada persona que se pueda invitar, hasta el máximo fijado en los ajustes avanzados.",
     "Lancer les invitations": "Iniciar invitaciones",
     "Toute la Page": "Toda la Página",
     "Ouvre la Page Facebook, puis clique sur le bouton ci-dessous. L'extension repère elle-même les réactions de chaque publication (aucun calibrage), parcourt les publications une à une et envoie les invitations disponibles, jusqu'à la limite choisie ci-dessous. Chaque nouveau lancement réexamine les publications, même déjà visitées.": "Abre la Página de Facebook y haz clic en el botón de abajo. La extensión localiza por sí sola las reacciones de cada publicación (sin calibración), recorre las publicaciones una a una y envía las invitaciones disponibles, hasta el límite elegido abajo. Cada nuevo inicio vuelve a examinar las publicaciones, incluso las ya visitadas.",
@@ -241,7 +301,7 @@
     "afin de réduire le risque de restrictions temporaires de Facebook. Ce seuil est indicatif, et non officiellement garanti.": "para reducir el riesgo de restricciones temporales de Facebook. Este umbral es orientativo y no está garantizado oficialmente.",
     "Tu restes libre de poursuivre": "Eres libre de continuar",
     ", dans les limites imposées par Facebook.": ", dentro de los límites impuestos por Facebook.",
-    "Au plafond, « Reprendre » ajoute le même quota et continue au même endroit, sans recalibrer (tant que l'onglet Facebook n'est pas actualisé). Chaque nouveau lancement réexamine les publications, même déjà visitées. Une prolongation conserve le parcours en cours, sans revenir au début. Sondages exclus ; pause en cas de problème.": "Al llegar al límite, «Reanudar» añade la misma cuota y continúa en el mismo punto, sin recalibrar (mientras la pestaña de Facebook no se actualice). Cada nuevo inicio vuelve a examinar las publicaciones, incluso las ya visitadas. Una ampliación mantiene el recorrido en curso, sin volver al principio. Se excluyen las encuestas; el recorrido se pausa si hay algún problema.",
+    "Au plafond, « Reprendre » ajoute le même quota et continue au même endroit, sans recalibrer (tant que l'onglet Facebook n'est pas actualisé). Chaque nouveau lancement réexamine les publications, même déjà visitées. Une prolongation conserve le parcours en cours, sans revenir au début. Sondages inclus, sans jamais toucher au vote ; pause en cas de problème.": "Al llegar al límite, «Reanudar» añade la misma cuota y continúa en el mismo punto, sin recalibrar (mientras la pestaña de Facebook no se actualice). Cada nuevo inicio vuelve a examinar las publicaciones, incluso las ya visitadas. Una ampliación mantiene el recorrido en curso, sin volver al principio. Las encuestas se incluyen, sin tocar nunca el voto; el recorrido se pausa si hay algún problema.",
     "Repère des réactions": "Detección de reacciones",
     "Les boutons de réactions sont repérés automatiquement sur chaque publication. Ferme les fenêtres Facebook ouvertes avant de lancer le parcours.": "Los botones de reacciones se detectan automáticamente en cada publicación. Cierra las ventanas de Facebook abiertas antes de iniciar el recorrido.",
     "Calibrage non vérifié.": "Calibración sin comprobar.",
@@ -265,6 +325,8 @@
     "Réactions non détectées": "Reacciones no detectadas",
     "Fenêtres de réactions ouvertes": "Ventanas de reacciones abiertas",
     "Publications non ouvertes, à revoir": "Publicaciones sin abrir, por revisar",
+    "Sans réaction (0 J’aime), rien à inviter": "Sin reacciones (0 Me gusta), nadie a quien invitar",
+    "Anomalies (rapport à envoyer)": "Anomalías (informe a enviar)",
     "La détection des indices visibles est indicative : elle ne garantit pas qu'un compteur soit exploitable. « Non détectées » ne signifie pas « sans réactions ».": "La detección de indicios visibles es orientativa: no garantiza que un contador sea utilizable. «No detectadas» no significa «sin reacciones».",
     "Copier le diagnostic de la session": "Copiar el diagnóstico de la sesión",
     "Arrêter": "Detener",
@@ -286,10 +348,71 @@
     "Réduire le panneau": "Reducir el panel",
     "Agrandir le panneau": "Ampliar el panel",
     "Réduire / agrandir": "Reducir / ampliar",
+    "Autoriser le pilotage automatisé par Claude pendant 2 h (tests, 10 invitations au plus par lancement)": "Permitir el control automatizado por Claude durante 2 h (pruebas, 10 invitaciones como máximo por ejecución)",
     "Indicateurs de la session": "Indicadores de la sesión",
     "Confirmées": "Confirmadas",
     "Clics envoyés": "Clics enviados",
     "À revoir": "Por revisar",
+    "Réactions de la publication en cours": "Reacciones de la publicación actual",
+    "Réactions de la session": "Reacciones de la sesión",
+    "Invitations envoyées": "Invitaciones enviadas",
+    "Invitations envoyées / maximum fixé": "Invitaciones enviadas / máximo fijado",
+    "Invitations envoyées par rapport au maximum fixé": "Invitaciones enviadas respecto al máximo fijado",
+    "Invitations envoyées dont le bouton est bien passé à « Invité(e) » à l’écran.": "Invitaciones enviadas cuyo botón pasó a «Invitado(a)» en pantalla.",
+    "Personnes vues en faisant défiler la liste des réactions de la publication en cours / total de réactions annoncé par Facebook pour cette publication.": "Personas vistas al desplazar la lista de reacciones de la publicación actual / total de reacciones anunciado por Facebook para esta publicación.",
+    "Cumul de la session : personnes vues dans les listes de réactions / total de réactions annoncé par Facebook.": "Acumulado de la sesión: personas vistas en las listas de reacciones / total de reacciones anunciado por Facebook.",
+    "Publications": "Publicaciones",
+    "Réactions": "Reacciones",
+    "Total pour la session": "Total de la sesión",
+    "Publication en cours": "Publicación actual",
+    "Publications sans réaction (0 J’aime)": "Publicaciones sin reacciones (0 Me gusta)",
+    "Personnes vues en faisant défiler la liste des réactions de la publication en cours / total annoncé par Facebook.": "Personas vistas al desplazar la lista de reacciones de la publicación actual / total anunciado por Facebook.",
+    "Cumul de la session : personnes vues / total annoncé par Facebook.": "Acumulado de la sesión: personas vistas / total anunciado por Facebook.",
+    "Invitations": "Invitaciones",
+    "Envoyées, confirmées à l’écran": "Enviadas, confirmadas en pantalla",
+    "Clics sur « Inviter »": "Clics en «Invitar»",
+    "Clics sans confirmation visuelle": "Clics sin confirmación visual",
+    "Maximum fixé": "Máximo fijado",
+    "Terminées": "Terminadas",
+    "Recontrôlées (déjà vues lors d’une session passée)": "Revisadas de nuevo (ya vistas en una sesión anterior)",
+    "Listes de réactions ouvertes": "Listas de reacciones abiertas",
+    "Personnes vues par l’extension": "Personas vistas por la extensión",
+    "Défilements de listes de réactions": "Desplazamientos de listas de reacciones",
+    "Défilements du fil": "Desplazamientos del feed",
+    "Anomalies et contrôles": "Anomalías y controles",
+    "Anomalies (rapport à envoyer)": "Anomalías (informe a enviar)",
+    "Publications non ouvertes": "Publicaciones no abiertas",
+    "Réactions inaccessibles": "Reacciones inaccesibles",
+    "Indices visibles, réactions non reconnues": "Indicios visibles, reacciones no reconocidas",
+    "Sans indice de réaction détecté": "Sin indicio de reacción detectado",
+    "Temps en arrière-plan (s)": "Tiempo en segundo plano (s)",
+    "Total session": "Total de la sesión",
+    "En cours": "En curso",
+    "en cours": "en curso",
+    "Personnes vues par l’extension dans la liste des réactions de la publication en cours.": "Personas vistas por la extensión en la lista de reacciones de la publicación actual.",
+    "Personnes vues par l’extension depuis le début de la session.": "Personas vistas por la extensión desde el inicio de la sesión.",
+    "Fin de la liste : dernière vérification du chargement…": "Fin de la lista: última comprobación de carga…",
+    "Passer cette publication": "Omitir esta publicación",
+    "Réactions analysées": "Reacciones analizadas",
+    "Réactions analysées / nombre de réactions de la publication. Le nombre affiché par Facebook sert de repère pendant l’analyse ; à la fin, seules les réactions réellement analysées sont retenues.": "Reacciones analizadas / número de reacciones de la publicación. El número mostrado por Facebook sirve de referencia durante el análisis; al final solo se conservan las reacciones realmente analizadas.",
+    "Réactions analysées depuis le début de la session / total attendu (publications terminées + publication en cours).": "Reacciones analizadas desde el inicio de la sesión / total esperado (publicaciones terminadas + publicación actual).",
+    "Page masquée par une autre fenêtre : reprise automatique dès qu’elle est de nouveau visible…": "Página tapada por otra ventana: se reanudará sola en cuanto vuelva a ser visible…",
+    "Publications parcourues": "Publicaciones recorridas",
+    "Réactions vues": "Reacciones vistas",
+    "Passées manuellement": "Saltadas manualmente",
+    "Détails": "Detalles",
+    "dont sans réaction (0 J’aime)": "de ellas sin reacciones (0 Me gusta)",
+    "Fenêtres de réactions ouvertes": "Ventanas de reacciones abiertas",
+    "Non ouvertes (anomalies)": "Sin abrir (anomalías)",
+    "Ignorées par sécurité (sondages)": "Omitidas por seguridad (encuestas)",
+    "Indices visibles non reconnus": "Indicios visibles no reconocidos",
+    "Sans indice détecté": "Sin indicio detectado",
+    "Recontrôles (déjà visitées)": "Revisiones (ya visitadas)",
+    "Publications passées manuellement :": "Publicaciones saltadas manualmente:",
+    "Sans réaction (0 J’aime)": "Sin reacciones (0 Me gusta)", "Anomalies": "Anomalías", "Rapport": "Informe", "Téléchargé ✓": "Descargado ✓",
+    "Publications vérifiées qui n’ont aucune réaction (0 J’aime) : il n’y a personne à inviter. Ce n’est pas une anomalie.": "Publicaciones revisadas sin ninguna reacción (0 Me gusta): no hay nadie a quien invitar. No es una anomalía.",
+    "Anomalies techniques : clics sans confirmation visuelle, publications impossibles à ouvrir ou dont les réactions sont restées inaccessibles. Le bouton Rapport télécharge le diagnostic (anonymisé) à envoyer.": "Anomalías técnicas: clics sin confirmación visual, publicaciones que no se pudieron abrir o cuyas reacciones siguieron inaccesibles. El botón Informe descarga el diagnóstico (anonimizado) para enviar.",
+    "Télécharger le rapport de diagnostic de la session (anonymisé)": "Descargar el informe de diagnóstico de la sesión (anonimizado)",
     "Clics sans confirmation visuelle et publications dont la fenêtre n'a pas pu s'ouvrir.": "Clics sin confirmación visual y publicaciones cuya ventana no se pudo abrir.",
     "Plafond d'invitations": "Límite de invitaciones",
     "Progression vers le plafond d'invitations": "Progreso hacia el límite de invitaciones",
@@ -412,12 +535,20 @@
     "Vérifie l'écran Facebook, puis clique sur Reprendre ou Arrêter.": "Comprueba la pantalla de Facebook y haz clic en Reanudar o Detener."
   };
   RAW_ES['Pause'] = 'Pausar';
-  const EXACT_ES = new Map(Object.entries(RAW_ES));
+  // 3.0.28 — Clés normalisées comme EXACT (apostrophes ’ → ') : sans cela,
+  // les textes espagnols contenant une apostrophe typographique n'étaient pas traduits.
+  const EXACT_ES = new Map(Object.entries(RAW_ES).map(([k, v]) => [normKey(k), v]));
 
   // ---------- Messages à valeurs variables ----------
   const cur = s => String(s).replace(/^Publication\b/, 'Post');
   const plural = (n, one, many) => (String(n).replace(/\D/g, '') === '1' ? one : many);
   const P = [
+    [/^· (\d[\d\s\u202f\u00a0]*) anomalies?$/, m => `· ${m[1]} anomal${m[1].trim()==='1'?'y':'ies'}`],
+    [/^Liste entièrement parcourue : (.+) réaction\(s\) analysée\(s\)\.$/, m => `List fully scanned: ${m[1]} reaction(s) analyzed.`],
+    [/^Publication la plus ancienne atteinte pour l['’]instant : n° (.+?)\. Facebook ne charge rien de plus ancien : nouvel essai toutes les 10 s \(attente (\d+) s\)\. (.+?) publication\(s\) achevée\(s\), (.+?) anomalie\(s\), (.+?) réaction\(s\) analysée\(s\)\. Tu peux arrêter à tout moment\.$/, m => `Oldest post reached for now: #${m[1]}. Facebook is not loading anything older: retrying every 10 s (waited ${m[2]} s). ${m[3]} post(s) done, ${m[4]} anomaly(ies), ${m[5]} reaction(s) analyzed. You can stop at any time.`],
+    [/^Bas du fil : nouvel essai de (\d+) publication\(s\) mise\(s\) de côté \(positions (.+)\)…$/, m => `Bottom of the feed: retrying ${m[1]} post(s) set aside (positions ${m[2]})…`],
+    [/^Recherche de la publication n° (\d+) \(pour n['’]en sauter aucune\)… essai (\d+)\/12$/, m => `Looking for post #${m[1]} (so none is skipped)… attempt ${m[2]}/12`],
+    [/^Publication n° (\d+) introuvable après 12 essais : signalée en anomalie \((\d+)\)\.$/, m => `Post #${m[1]} not found after 12 attempts: reported as an anomaly (${m[2]}).`],
     [/^(.+) : étape 2\/2, onglet « Toutes »…$/, m => `${cur(m[1])}: step 2/2, "All" tab…`],
     [/^(.+) : une seule catégorie de réaction, pas d'onglet « Toutes »\.$/, m => `${cur(m[1])}: a single reaction category, no "All" tab.`],
     [/^(\d+) personne\(s\) vue\(s\) sur (\d+) annoncée\(s\) : Facebook n'a pas chargé le reste de la liste \(ou certaines lignes n'ont pas de bouton Inviter\)\.$/, m => `${m[1]} person(s) seen out of ${m[2]} announced: Facebook did not load the rest of the list (or some rows have no Invite button).`],
@@ -466,6 +597,12 @@
 
   const curEs = s => String(s).replace(/^Publication\b/, 'Publicación');
   const PES = [
+    [/^· (\d[\d\s\u202f\u00a0]*) anomalies?$/, m => `· ${m[1]} anomalía${m[1].trim()==='1'?'':'s'}`],
+    [/^Liste entièrement parcourue : (.+) réaction\(s\) analysée\(s\)\.$/, m => `Lista recorrida por completo: ${m[1]} reacción(es) analizada(s).`],
+    [/^Publication la plus ancienne atteinte pour l['’]instant : n° (.+?)\. Facebook ne charge rien de plus ancien : nouvel essai toutes les 10 s \(attente (\d+) s\)\. (.+?) publication\(s\) achevée\(s\), (.+?) anomalie\(s\), (.+?) réaction\(s\) analysée\(s\)\. Tu peux arrêter à tout moment\.$/, m => `Publicación más antigua alcanzada por ahora: n.º ${m[1]}. Facebook no carga nada más antiguo: nuevo intento cada 10 s (espera ${m[2]} s). ${m[3]} publicación(es) terminada(s), ${m[4]} anomalía(s), ${m[5]} reacción(es) analizada(s). Puedes detener en cualquier momento.`],
+    [/^Bas du fil : nouvel essai de (\d+) publication\(s\) mise\(s\) de côté \(positions (.+)\)…$/, m => `Final del feed: nuevo intento de ${m[1]} publicación(es) apartada(s) (posiciones ${m[2]})…`],
+    [/^Recherche de la publication n° (\d+) \(pour n['’]en sauter aucune\)… essai (\d+)\/12$/, m => `Buscando la publicación n.º ${m[1]} (para no saltar ninguna)… intento ${m[2]}/12`],
+    [/^Publication n° (\d+) introuvable après 12 essais : signalée en anomalie \((\d+)\)\.$/, m => `Publicación n.º ${m[1]} no encontrada tras 12 intentos: señalada como anomalía (${m[2]}).`],
     m => `${curEs(m[1])}: paso 2/2, pestaña «Todo»…`,
     m => `${curEs(m[1])}: una sola categoría de reacción, sin pestaña «Todo».`,
     m => `${m[1]} persona(s) vista(s) de ${m[2]} anunciada(s): Facebook no cargó el resto de la lista (o algunas filas no tienen botón Invitar).`,
@@ -514,14 +651,37 @@
 
   // ---------- Moteur ----------
   let lang = 'fr';
+  // 3.0.28 — Langues supplémentaires (i18n-more.js) : textes fixes + une
+  // fonction par motif de P (même ordre). Un motif sans traduction reste en
+  // français plutôt que d'afficher une erreur.
+  const LANGS = {};
+  function register(code, exact, fns) {
+    const map = new Map();
+    for (const k of Object.keys(exact || {})) map.set(normKey(k), exact[k]);
+    LANGS[code] = {exact: map, pat: Array.isArray(fns) ? fns : []};
+    if (LANGS[code].pat.length !== P.length) try { console.warn(`TQ_I18N: ${code} — ${LANGS[code].pat.length} motifs pour ${P.length}`); } catch { /* sans effet */ }
+  }
   const SPLIT = /(?<=[.!?…])\s+/;
   function lookup(k) {
+    const extra = LANGS[lang];
+    if (extra) {
+      const hitX = extra.exact.get(k);
+      if (hitX !== undefined) return hitX;
+      for (let i = 0; i < P.length; i++) {
+        const m = P[i][0].exec(k);
+        if (m) { const f = extra.pat[i]; return typeof f === 'function' ? f(m, {tr}) : null; }
+      }
+      return null;
+    }
     const es = lang === 'es';
     const hit = (es ? EXACT_ES : EXACT).get(k);
     if (hit !== undefined) return hit;
     for (let i = 0; i < P.length; i++) {
       const m = P[i][0].exec(k);
-      if (m) return es ? PES[i](m) : P[i][1](m);
+      // 3.0.27 — Certaines entrées espagnoles sont écrites [motif, fonction]
+      // (même ordre que P) : on accepte les deux formes. Avant, « PES[i] is
+      // not a function » sur ces entrées (depuis 3.0.20).
+      if (m) { if (!es) return P[i][1](m); const f = PES[i]; return typeof f === 'function' ? f(m) : f[1](m); }
     }
     return null;
   }
@@ -585,14 +745,22 @@
         memo[a] = {fr, out};
       }
     }
-    if (doc.documentElement && root === doc) doc.documentElement.lang = lang;
+    // 3.0.29 — L'arabe s'écrit de droite à gauche : fenêtre de l'extension et panneau
+    // (hôte du Shadow DOM) uniquement, jamais la page Facebook elle-même.
+    const dir = lang === 'ar' ? 'rtl' : 'ltr';
+    if (doc.documentElement && root === doc) { doc.documentElement.lang = lang; doc.documentElement.dir = dir; }
+    else {
+      const host = root && root.getRootNode && root.getRootNode().host;
+      if (host && host.hasAttribute && host.hasAttribute('data-fb-reactions-tool')) { host.setAttribute('lang', lang); host.setAttribute('dir', dir); }
+    }
   }
 
   function defaultLang() {
     const ui = (global.chrome && chrome.i18n && chrome.i18n.getUILanguage && chrome.i18n.getUILanguage()) || navigator.language || 'fr';
-    return /^fr/i.test(ui) ? 'fr' : /^es/i.test(ui) ? 'es' : 'en';
+    const base = String(ui).slice(0, 2).toLowerCase();
+    return base === 'fr' || base === 'es' || LANGS[base] ? base : 'en';
   }
-  function setLang(l) { lang = (l === 'en' || l === 'es') ? l : 'fr'; }
+  function setLang(l) { lang = (l === 'en' || l === 'es' || LANGS[l]) ? l : 'fr'; }
   async function load() {
     let l = null;
     try { const r = await chrome.storage.local.get(KEY); l = r && r[KEY]; } catch { /* stockage indisponible */ }
@@ -611,5 +779,5 @@
       });
     } catch { /* sans effet */ }
   }
-  global.TQ_I18N = {tr, translateTree, load, save, onChange, setLang, get lang() { return lang; }, _exact: EXACT, _patterns: P};
+  global.TQ_I18N = {tr, translateTree, load, save, onChange, setLang, register, get languages() { return ['fr', 'en', 'es', ...Object.keys(LANGS)]; }, get lang() { return lang; }, _exact: EXACT, _patterns: P};
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -9,14 +9,27 @@
   const GLOBAL_KEY = '__fbReactionInviterExtensionV2';
   if (window[GLOBAL_KEY]) return;
   window[GLOBAL_KEY] = true;
+  // 3.0.9 — Preuve en direct : une publication « Booster » (sponsorisée) n'a
+  // AUCUN lien correspondant à /posts/, story_fbid=, story.php ou
+  // permalink.php n'importe où dans sa carte — seul un lien vers une PHOTO
+  // (…/photo/?fbid=… ou photo.php?fbid=…) l'identifie, exactement le même
+  // lien qu'extractPostKey() accepte déjà pour fabriquer sa clé stable. Sans
+  // ce motif, postIndicators() n'atteignait jamais le score minimal (4) et la
+  // publication n'était ni détectée comme « probable », ni découverte par les
+  // ancres de collectPosts() — elle restait donc invisible au parcours.
+  const POST_LINK_SELECTOR='a[href*="/posts/"],a[href*="story_fbid="],a[href*="story.php"],a[href*="permalink.php"],a[href*="fbid="],a[href*="/photo"]';
 
   const state = {
     phase: 'idle', mode: 'manual', attempts: 0, confirmed: 0, verifying: false, scrolls: 0,
-    posts: 0, skipped: 0, pollsSkipped: 0, securitySkipped: 0, inaccessible: 0, visibleUnrecognized: 0, noReactionEvidence: 0, failures: 0, historyCount: 0, opens: 0, feedScrolls: 0, current: '',
+    posts: 0, skipped: 0, pollsSkipped: 0, securitySkipped: 0, inaccessible: 0, visibleUnrecognized: 0, noReactionEvidence: 0, zeroReactions: 0, reactionsSeen: 0, reactionsAnnounced: 0, hiddenMs: 0, failures: 0, historyCount: 0, opens: 0, feedScrolls: 0, current: '',
     detail: 'Choisis un mode dans l’extension.', delay: 2500, limit: 0,
     cancel: false, paused: false, pauseReason: '', runId: 0,
     workerActive: false, pageKey: '', pageInitialized: false, bootstrapScrolls: 0,
-    batchLimit: 0, limitReached: false
+    batchLimit: 0, limitReached: false,
+    onPageDetour: false,   // 3.0.1 : parenthèse contrôlée (navigation /photo ou Statistiques)
+    detourReturnHref: null,
+    detourScrollY: null,   // 3.0.6 : position du fil à restaurer après le retour
+    skipRequested: false, manualSkips: 0   // 3.0.8 : bouton « Suivant »
   };
   let clickedElements = new WeakSet();
   let seenPosts = new Set();
@@ -27,7 +40,7 @@
   let temporaryHandles = new WeakMap();
   let nextTemporaryHandle = 0;
   let pendingRunId = 0;
-  let overlay, line, stats, pauseButton, stopButton;
+  let overlay, line, stats, pauseButton, stopButton, skipButton;
   // Langue de l'interface (FR/EN) : réglée depuis la popup, appliquée à l'affichage seulement.
   try { window.TQ_I18N?.load().then(() => { try { renderOverlay(); } catch { /* panneau pas encore créé */ } }); window.TQ_I18N?.onChange(() => { try { renderOverlay(); } catch { /* idem */ } }); } catch { /* sans effet */ }
   // Fenêtre ouverte par le clic de réaction, parfois sans l'onglet « Toutes ».
@@ -35,6 +48,10 @@
   // Une fenêtre confirmée reste reconnue durant le défilement, même si React
   // virtualise momentanément les lignes de personnes.
   const trustedReactionDialogs = new WeakSet();
+  // 3.0 : la publication est désormais ouverte dans sa vue détaillée (Facebook
+  // a retiré le bouton « Voir qui a réagi » du fil). Cette fenêtre, ouverte par
+  // nous-mêmes et refermée par nous-mêmes, n'est jamais une fenêtre « étrangère ».
+  const trustedPostDialogs = new WeakSet();
   // La publication n'est validée qu'après traitement ET fermeture de sa fenêtre.
   // En cas de pause/erreur, on conserve l'étape en cours pour « Reprendre ».
   let pendingPost = null;
@@ -49,7 +66,7 @@
   // Diagnostic de session seulement : aucune identité, photo, nom ni URL
   // de personne. Le repère de publication est haché localement.
   let diagnosisLog = [];
-  const MAX_DIAGNOSES = 150;
+  const MAX_DIAGNOSES = 300;
   function anonymizePostKey(key) {
     let hash=2166136261;
     for (const c of String(key||'')) {
@@ -116,6 +133,25 @@
 
   // 2.24.9.6b : relevé du fil. Pour chaque publication visible à l'écran : retenue ou non par le parcours, et pourquoi.
   let feedScansLogged = 0;
+  // 3.0.16 — Rapport d'un parcours qui défilait sans jamais reconnaître de
+  // publication (aucun événement pour comprendre). Relevé anonyme du fil à
+  // chaque défilement d'amorçage : cartes [aria-posinset] (marqueur des vraies
+  // publications sur une Page), état de chargement, position — sans texte.
+  function logBootstrapScan(attempt) {
+    try {
+      if (feedScansLogged>=14) return;
+      feedScansLogged++;
+      const cards=Array.from(document.querySelectorAll('[aria-posinset]'));
+      const visible=cards.filter(c=>{const r=c.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.height>0;});
+      logDiagnosis('bootstrap_scan','','aucune_publication_reconnue',`defilement_${attempt}`,{
+        cartes_posinset:cards.length, cartes_visibles:visible.length,
+        cartes_probables:cards.filter(c=>{try{return likelyPost(c);}catch{return false;}}).length,
+        cartes_avec_lien:cards.filter(c=>{try{return !!extractPostKey(c);}catch{return false;}}).length,
+        main_present:!!document.querySelector('[role="main"]'), document_pret:document.readyState,
+        scrollY:Math.round(scrollY), hauteur_page:document.documentElement.scrollHeight,
+        chemin_segments:location.pathname.split('/').filter(Boolean).length, onglet_publications:/\/posts\/?$/i.test(location.pathname)});
+    } catch {}
+  }
   function logFeedScan(posts) {
     try {
       if (feedScansLogged>=14) return;
@@ -146,25 +182,96 @@
   function diagnosisReport() {
     return {schema:'reaction-inviter-diagnostics-v1',version:chrome.runtime.getManifest().version,
       summary:{phase:state.phase,mode:state.mode,detail:String(state.detail||'').slice(0,200),
-        publications_finies:state.posts,fenetres_ouvertes:state.opens,clics_envoyes:state.attempts,invitations_confirmees:state.confirmed,
+        publications_finies:state.posts,sans_reaction:state.zeroReactions,anomalies:anomalyCount(),fenetres_ouvertes:state.opens,clics_envoyes:state.attempts,invitations_confirmees:state.confirmed,
         recontroles:state.skipped,defilements_liste:state.scrolls,defilements_fil:state.feedScrolls,non_ouvertes:state.failures,
+        reactions_vues:state.reactionsSeen,passees_manuellement:state.manualSkips,listes_plus_courtes_que_le_total_facebook:shortfallPosts,arriere_plan_s:Math.round(state.hiddenMs/1000),
         delai_ms:state.delay,plafond:state.limit,
         navigateur:(navigator.userAgent.match(/(?:Chrome|Edg|OPR)\/[\d.]+/)||[''])[0],langue_navigateur:navigator.language,langue_page:document.documentElement.lang||null,
         fenetre:[innerWidth,innerHeight],zoom:devicePixelRatio},
       counters:{visible_unrecognized:state.visibleUnrecognized,no_reaction_evidence:state.noReactionEvidence,
-        security_skipped:state.securitySkipped,polls_skipped:state.pollsSkipped,unopened:state.failures},
-      events:diagnosisLog.slice()};
+        security_skipped:state.securitySkipped,polls_skipped:state.pollsSkipped,unopened:state.failures,inaccessible:state.inaccessible,zero_reactions:state.zeroReactions},
+      events:diagnosisLog.slice(),
+      ...(state.phase === 'idle' && previousReport ? {parcours_precedent: previousReport} : {})};
   }
 
 
 
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const clean = s => String(s || '').replace(/[\u200b-\u200f\u2060]/g, '').replace(/\s+/g, ' ').trim();
+  // 3.0.18 — Onglet en arrière-plan : Chrome bride les minuteries d'une page
+  // masquée (une seule par seconde, puis une par MINUTE après 5 min), ce qui
+  // figeait le parcours dès qu'on changeait d'onglet. Pendant que la page est
+  // masquée, chaque attente est AUSSI confiée au service worker de
+  // l'extension (non bridé) ; la première des deux réponses gagne.
+  let tickPort = null, tickSeq = 0;
+  const tickWaiters = new Map();
+  function tickChannel() {
+    if (tickPort) return tickPort;
+    try {
+      tickPort = chrome.runtime.connect({name:'tq-tick'});
+      tickPort.onMessage.addListener(m => { const f = tickWaiters.get(m?.id); if (f) f(); });
+      tickPort.onDisconnect.addListener(() => { tickPort = null; for (const f of [...tickWaiters.values()]) f(); });
+    } catch { tickPort = null; }
+    return tickPort;
+  }
+  const sleep = ms => new Promise(resolve => {
+    let done = false, tid = 0;
+    const finish = () => { if (done) return; done = true; if (tid) tickWaiters.delete(tid); resolve(); };
+    setTimeout(finish, ms);
+    if (document.hidden) {
+      const port = tickChannel();
+      if (port) {
+        tid = ++tickSeq; tickWaiters.set(tid, finish);
+        try { port.postMessage({id: tid, ms}); } catch { tickWaiters.delete(tid); }
+      }
+    }
+  });
+  // Journal anonyme des passages en arrière-plan pendant un parcours.
+  let hiddenSince = 0, hiddenEvents = 0, lastHiddenChange = 0;
+  document.addEventListener('visibilitychange', () => {
+    lastHiddenChange = Date.now();
+    const active = state.phase === 'running' || state.phase === 'paused';
+    if (document.hidden) { hiddenSince = Date.now(); return; }
+    if (!hiddenSince) return;
+    const ms = Date.now() - hiddenSince; hiddenSince = 0;
+    if (!active) return;
+    state.hiddenMs += ms;
+    if (hiddenEvents++ < 20) logDiagnosis('tab_hidden','', 'onglet_en_arriere_plan', 'parcours_poursuivi', {duree_s: Math.round(ms/1000), phase: state.phase});
+  });
+  // 3.0.29 — Facebook en arabe écrit « ٠Reactions », « ٤ أشخاص » : chiffres arabes orientaux ramenés à 0-9, marques bidi retirées.
+  const clean = s => String(s || '').replace(/[\u200b-\u200f\u2060\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/[\u06f0-\u06f9]/g, d => String(d.charCodeAt(0) - 0x6f0)).replace(/\u066c/g, ',').replace(/\u066b/g, '.').replace(/\s+/g, ' ').trim();
   const btnText = el => clean(el?.innerText || el?.getAttribute?.('aria-label') || el?.textContent);
   const rect = el => el?.getBoundingClientRect?.();
+  // 3.0.14 — « Anomalies » : ce qui mérite réellement un rapport (clics sans
+  // confirmation visuelle, publications impossibles à ouvrir ou dont les
+  // réactions sont restées inaccessibles). Une publication à 0 réaction n'en
+  // fait PAS partie : elle est comptée à part (« Sans réaction »).
+  // 3.0.15 — Publications passées manuellement (« Suivant ») : lien et début
+  // du texte, affichés dans le volet Détails du panneau pour les retrouver.
+  // Session seulement, jamais stocké ni inclus dans le rapport anonymisé.
+  const skippedPosts = [];
+  function postLink(post) {
+    for (const a of Array.from(post.querySelectorAll('a[href]')).slice(0,90)) {
+      try {
+        const u = new URL(a.getAttribute('href') || '', location.origin);
+        if (!/(?:^|\.)facebook\.com$/i.test(u.hostname)) continue;
+        if (/\/(?:posts|permalink|videos|photos|reel)\/[a-z\d_-]{5,}/i.test(u.pathname) ||
+            u.searchParams.get('story_fbid') || (/photo/i.test(u.pathname) && u.searchParams.get('fbid'))) {
+          // Retirer les paramètres de suivi (__cft__, __tn__…) : lien plus court, même cible.
+          for (const k of [...u.searchParams.keys()]) if (k.startsWith('__')) u.searchParams.delete(k);
+          return u.href;
+        }
+      } catch { /* lien invalide */ }
+    }
+    return null;
+  }
+  let extVersion = ''; try { extVersion = chrome.runtime.getManifest().version; } catch { /* hors extension */ }
+  function anomalyCount() {
+    const unconfirmed = state.verifying ? 0 : Math.max(0, state.attempts - state.confirmed);
+    return unconfirmed + (state.mode === 'page' ? state.failures + state.inaccessible : 0);
+  }
   const own = () => ({ phase: state.phase, mode: state.mode, attempts: state.attempts,
     confirmed: state.confirmed, verifying: state.verifying, scrolls: state.scrolls, posts: state.posts,
-    skipped: state.skipped, pollsSkipped: state.pollsSkipped, securitySkipped: state.securitySkipped, inaccessible: state.inaccessible, visibleUnrecognized: state.visibleUnrecognized, noReactionEvidence: state.noReactionEvidence, diagnosticCount: diagnosisLog.length, failures: state.failures, historyCount: state.historyCount, opens: state.opens, feedScrolls: state.feedScrolls,
+    skipped: state.skipped, pollsSkipped: state.pollsSkipped, securitySkipped: state.securitySkipped, inaccessible: state.inaccessible, visibleUnrecognized: state.visibleUnrecognized, noReactionEvidence: state.noReactionEvidence, zeroReactions: state.zeroReactions, anomalies: anomalyCount(), diagnosticCount: diagnosisLog.length, failures: state.failures, historyCount: state.historyCount, opens: state.opens, feedScrolls: state.feedScrolls,
+    reactionsSeen: state.reactionsSeen + (pendingPost ? listSeen : 0), manualSkips: state.manualSkips, hiddenSeconds: Math.round(state.hiddenMs/1000), shortfallPosts,
     current: state.current, detail: state.detail, limit: state.limit, batchLimit: state.batchLimit,
     canContinue: state.phase === 'done' && state.mode === 'page' && state.limitReached && state.batchLimit > 0,
     pageKey: state.pageKey, calibrated: Boolean(scanCalibration), calibrationArmed });
@@ -189,18 +296,18 @@
   function isActionable(el) {
     return !!el && el.getAttribute('aria-disabled') !== 'true' && !el.disabled && !el.closest('[data-fb-reactions-tool]');
   }
-  const invite = el => /^(inviter|invite|invitar)$/i.test(btnText(el)) && isActionable(el);
+  const invite = el => /^(inviter|invite|invitar|invita|einladen|convidar|пригласить|دعوة)$/i.test(btnText(el)) && isActionable(el);   // 3.0.28 — + IT/DE/PT/RU
   // Facebook affiche couramment « Invité(e) » avec parenthèses pour les
   // invitations déjà envoyées. Sans cette forme, une liste entièrement invitée
   // cesse d'être reconnue comme liste de réactions alors qu'elle est ouverte.
-  const isReactionProfileStatus = value => /^(?:inviter|invite|invitar|invité(?:e|\(e\))?|déjà\s+invité(?:e|\(e\))?|invitad[oa](?:\(a\))?|ya\s+invitad[oa](?:\(a\))?|suivi(?:e|\(e\))?|suivre|following|followed|siguiendo|seguir|seguid[oa](?:\(a\))?|already invited|invited)$/i.test(clean(value));
+  const isReactionProfileStatus = value => /^(?:inviter|invite|invitar|invité(?:e|\(e\))?|déjà\s+invité(?:e|\(e\))?|invitad[oa](?:\(a\))?|ya\s+invitad[oa](?:\(a\))?|suivi(?:e|\(e\))?|suivre|following|followed|siguiendo|seguir|seguid[oa](?:\(a\))?|already invited|invited|invita|invitat[oa](?:\(a\))?|gi[àa]\s+invitat[oa](?:\(a\))?|segui|segui gi[àa]|einladen|eingeladen|bereits eingeladen|folgen|gefolgt|convidar|convidad[oa](?:\(a\))?|j[áa]\s+convidad[oa](?:\(a\))?|seguir|a seguir|пригласить|приглаш[её]н(?:\(а\)|а)?|приглашение отправлено|уже приглаш[её]н(?:\(а\)|а)?|подписаться|вы подписаны|utente invitato|مدعو|مدعوة|تمت الدعوة|أتابع|متابعة|تمت المتابعة)$/i.test(clean(value));   // 3.0.29 — vus en direct : « Utente invitato », « مدعو », « أتابع »
   const inviteButtons = root => root ? Array.from(root.querySelectorAll('button,[role="button"]')).filter(el => inViewport(el) && invite(el)) : [];
 
   function allTab(root) {
     if (!root) return null;
     const matches = Array.from(root.querySelectorAll('[role="tab"],button,[role="button"],[tabindex="0"],a,span,div'))
-      .filter(el => inViewport(el) && /^(toutes|all|todo|todas|todos)$/i.test(btnText(el)) &&
-        !Array.from(el.children).some(child => /^(toutes|all|todo|todas|todos)$/i.test(btnText(child))));
+      .filter(el => inViewport(el) && /^(toutes|all|todo|todas|todos|tutte|tutti|alle|tudo|все|الكل)$/i.test(btnText(el)) &&
+        !Array.from(el.children).some(child => /^(toutes|all|todo|todas|todos|tutte|tutti|alle|tudo|все|الكل)$/i.test(btnText(child))));
     for (const el of matches) {
       const actionable = el.closest('[role="tab"],button,[role="button"],[tabindex="0"],a');
       if (actionable && root.contains(actionable)) {
@@ -216,7 +323,7 @@
   function closeButton(root) {
     return root ? Array.from(root.querySelectorAll('button,[role="button"]')).find(el =>
       inViewport(el) && isActionable(el) && !el.closest('a[href]') &&
-      /^(?:fermer|close|dismiss|quitter|cerrar)$/i.test(clean(el.getAttribute('aria-label') || el.getAttribute('title') || btnText(el)))) : null;
+      /^(?:fermer|close|dismiss|quitter|cerrar|chiudi|schlie(?:ß|ss)en|fechar|закрыть|إغلاق)$/i.test(clean(el.getAttribute('aria-label') || el.getAttribute('title') || btnText(el)))) : null;
   }
   // Une ancienne modale peut rester dans le DOM pendant l'animation de
   // fermeture. inViewport() seul ne suffit pas à dire qu'elle est à l'écran.
@@ -247,22 +354,34 @@
     return Array.from(new Set(document.querySelectorAll('[role="dialog"],[aria-modal="true"]')))
       .filter(el => !el.closest('[data-fb-reactions-tool]') && visibleModalShell(el));
   }
+  // Fenêtres à considérer comme potentiellement étrangères/inattendues : exclut
+  // la vue détaillée de publication que nous avons nous-mêmes ouverte (3.0).
+  function foreignModals() {
+    // 3.0.1 : l'ouverture « média » comme l'ouverture « statistiques » sont
+    // en réalité des NAVIGATIONS vers une autre page Facebook (/photo,
+    // /insights…), pas des fenêtres par-dessus le fil. Pendant cette
+    // parenthèse contrôlée par nous-mêmes, aucune fenêtre n'y est étrangère.
+    if (state.onPageDetour) return [];
+    return visibleModals().filter(el => !trustedPostDialogs.has(el));
+  }
   // Plusieurs interfaces Facebook donnent au role=dialog la taille de TOUT
   // l'écran (fond gris compris) : ses icônes ne sont donc pas à root.top+130.
   // Le bouton Fermer, lui, est dans l'en-tête du panneau blanc.
   // Signature FORTE (vue sur la vraie fenêtre Facebook) : onglets role=tab dont l'aria-label
   // annonce « Afficher les N personnes qui ont réagi avec X ». Une fenêtre « Inviter des amis »
   // ou autre n'en a jamais.
-  const REACTION_TAB_LABEL = /(?:afficher|voir|see|show|mostrar|ver)\s+(?:les\s+|all\s+|a\s+|las\s+)?\d[\d\s.,]*\s*(?:personnes?|people|person|personas?)\b.*(?:réagi|reacted|reaccionado|reaccion)/i;
+  const REACTION_TAB_LABEL = /(?:afficher|voir|see|show|mostrar|ver)\s+(?:les\s+|all\s+|a\s+|las\s+)?\d[\d\s.,]*\s*(?:personnes?|people|person|personas?)\b.*(?:réagi|reacted|reaccionado|reaccion)|\d[\d\s.,]*\s*(?:persone|persona|personen|person|pessoas?|человек|чел\.)(?:\s|$|,).*(?:reagito|reagiert|reagiu|reagiram|отреагировал|реагировал|aggiunto (?:la|una) reazione|оставивш\S* реакци)|عرض\s*\d[\d\s.,]*\s*من\s+الأشخاص\s+الذين\s+تفاعلوا/i;   // 3.0.29 — libellés relevés en direct dans les 7 langues + arabe ; 3.0.38 — singulier IT « 1 persona », DE « 1 Person »
   function strongReactionTabs(root) {
-    return Array.from(root.querySelectorAll('[role="tab"]')).filter(el => REACTION_TAB_LABEL.test(el.getAttribute('aria-label') || ''));
+    return Array.from(root.querySelectorAll('[role="tab"]')).filter(el => REACTION_TAB_LABEL.test(clean(el.getAttribute('aria-label') || '')));
   }
   function announcedReactionTotal(root) {
-    const t = strongReactionTabs(root).find(el => /(?:avec|with|con)\s+(?:toutes|all|todo|todas|todos)\s*$/i.test(el.getAttribute('aria-label') || '')) || strongReactionTabs(root)[0];
-    const m = t && /(\d[\d\s.,]*)/.exec(t.getAttribute('aria-label') || '');
+    const t = strongReactionTabs(root).find(el => /(?:avec|with|con|mit|com|с|reazione|реакцию|باستخدام)\s+["«“]?(?:toutes|all|todo|todas|todos|tutte|tutti|alle|tudo|все|الكل)["»”]?(?:\s+reagiert haben)?\s*$/i.test(clean(el.getAttribute('aria-label') || ''))) || strongReactionTabs(root)[0];
+    const m = t && /(\d[\d\s.,]*)/.exec(clean(t.getAttribute('aria-label') || ''));
     if (!m) return null;
     const n = parseInt(m[1].replace(/\D/g, ''), 10);
-    return Number.isFinite(n) ? n : null;
+    // 3.0.29 — En arabe, Facebook annonce « عرض ٠ من الأشخاص… » même quand la liste
+    // contient des réactions : un total nul d'un onglet affiché n'est pas une donnée.
+    return Number.isFinite(n) && n > 0 ? n : null;
   }
   function singleReactionPanel(root) {
     if (!root) return false;
@@ -330,7 +449,7 @@
       });
     const numberNodes=Array.from(root.querySelectorAll('span,div,button,[role="tab"]'))
       .filter(el => head(el) && /^\d+(?:[\s.,]\d+)*\s*[kKmM]?$/.test(clean(el.innerText||'')));
-    const categoryTabs=headerTabs.filter(tab => tab !== all && !/^(toutes|all|todo|todas|todos)$/i.test(btnText(tab)));
+    const categoryTabs=headerTabs.filter(tab => tab !== all && !/^(toutes|all|todo|todas|todos|tutte|tutti|alle|tudo|все|الكل)$/i.test(btnText(tab)));
     const namedCategory=categoryTabs.some(tab => {
       const label=normalizedReactionLabel(btnText(tab));
       return /^(?:j'aime|j'adore|haha|wouah|grr+|triste|solidaire|like|love|angry|sad|wow|care|laugh)(?:\s+\d+[\d\s.,kKmM]*)?$/.test(label) ||
@@ -433,7 +552,7 @@
       Math.min(el.scrollHeight - el.clientHeight,10000) + (rect(el).width < 850 ? 1000 : 0)}))
       .sort((a,b) => b.score - a.score)[0]?.el || null;
   }
-  const restriction = str => /(?:trop d['’]invitations|limite d['’]invitations|réessayez plus tard|vous avez atteint (?:la|votre) limite|too many invites|too many invitations|try again later|temporarily blocked|action (?:bloquée|blocked)|vous ne pouvez pas (?:envoyer|inviter)|demasiadas invitaciones|l[ií]mite de invitaciones|int[eé]ntalo de nuevo m[aá]s tarde|bloquead[oa] temporalmente|acci[oó]n bloqueada|no puedes (?:enviar|invitar)|has alcanzado (?:el|tu) l[ií]mite)/i.test(clean(str));
+  const restriction = str => /(?:trop d['’]invitations|limite d['’]invitations|réessayez plus tard|vous avez atteint (?:la|votre) limite|too many invites|too many invitations|try again later|temporarily blocked|action (?:bloquée|blocked)|vous ne pouvez pas (?:envoyer|inviter)|demasiadas invitaciones|l[ií]mite de invitaciones|int[eé]ntalo de nuevo m[aá]s tarde|bloquead[oa] temporalmente|acci[oó]n bloqueada|no puedes (?:enviar|invitar)|has alcanzado (?:el|tu) l[ií]mite|troppi inviti|limite (?:di|degli) inviti|riprova pi[uù] tardi|bloccat[oa] temporaneamente|azione bloccata|zu viele einladungen|einladungslimit|versuche es sp[äa]ter|vor[üu]bergehend gesperrt|aktion blockiert|demasiados convites|limite de convites|tente novamente mais tarde|tenta novamente mais tarde|bloquead[oa] temporariamente|a[çc][ãa]o bloqueada|слишком много приглашений|лимит приглашений|попробуйте позже|временно заблокирован|действие заблокировано|دعوات كثيرة|حد الدعوات|حاول مرة أخرى لاحق|محظور مؤقت|تم حظر)/i.test(clean(str));
   function blockedByFacebook(root) {
     if (restriction((root?.innerText || '').slice(0, 25000))) return true;
     return Array.from(document.querySelectorAll('[role="alert"],[aria-live="assertive"],[role="alertdialog"]'))
@@ -489,10 +608,29 @@
       .body{padding:12px 14px 13px}
       #line{margin:0 0 8px;color:#dcebe8;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
       .tech{margin:0 0 10px;color:#a9c5c0;font-size:10.5px;line-height:1.45;overflow-wrap:anywhere}
-      .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 10px}
+      .invBox{margin:0 0 8px;padding:8px 10px;border:1px solid #41666a;border-radius:9px;background:rgba(5,30,34,.22)}
+      .invRow{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px}
+      .invLabel{color:var(--tq-muted-light);font-size:11.5px}
+      .invValue{color:#f6fffc;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+      .bar[hidden]{display:none}
+      .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 10px}
+      .duo[hidden]{display:none}
+      .card{min-width:0;padding:6px 8px;border:1px solid #41666a;border-radius:9px;background:rgba(5,30,34,.22);font-size:11px;color:#dcebe8}
+      .cardTitle{margin:0 0 2px;font-weight:800;color:#f6fffc;font-size:11.5px}
+      .anomaly{display:flex;align-items:center;gap:6px}
+      .detailsHint{margin-left:6px;color:#ffcf9a;font-weight:700}
+      .sessionBox details[open] summary{margin-bottom:4px}
+      .card .sumRow span,.card .sumRow b{white-space:nowrap}
+      .card .sumRow span{overflow:hidden;text-overflow:ellipsis}
+      .miniBar{height:4px;margin-top:5px;border-radius:999px;background:rgba(5,30,34,.45);border:1px solid #41666a;overflow:hidden}
+      .miniBar span{display:block;height:100%;width:0;background:var(--tq-accent-light);transition:width .3s}
+      .subRow{text-align:right;color:var(--tq-muted-light);font-size:10.5px;line-height:1.3;min-height:1.3em;white-space:nowrap}
+      .sumRow.warn b{color:#ffcf9a}
       .metric{min-width:0;min-height:60px;border:1px solid #41666a;border-radius:9px;
         background:rgba(5,30,34,.22);padding:8px 8px}
       .metric.warn{border-color:#826b53;background:rgba(101,72,36,.2)}
+      .metricRow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+      button.report{flex:0 0 auto;min-height:0;padding:3px 7px;font-size:10.5px;border-radius:7px;background:#2d4a52;border-color:#4f7a81}
       .value{display:block;color:#f6fffc;font-size:20px;font-weight:800;line-height:1.2;
         font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
       .of{font-size:12px;font-weight:650;color:var(--tq-muted-light)}
@@ -501,10 +639,12 @@
       .progressRow{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--tq-muted-light);margin-bottom:4px}
       .bar{height:6px;border-radius:999px;background:rgba(5,30,34,.45);border:1px solid #41666a;overflow:hidden}
       .bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--tq-green),var(--tq-accent));transition:width .3s ease}
+      .controlsSkip{display:flex;gap:8px;margin-bottom:8px}
       .controls{display:flex;gap:8px;margin-bottom:0}
       button{min-width:0;flex:1;cursor:pointer;padding:9px 9px;min-height:38px;
         border:1px solid #58837e;border-radius:9px;background:var(--tq-green);
         font:700 12px/1.25 var(--tq-font);color:#fff;overflow-wrap:anywhere}
+      .controlsSkip button{background:#2d4a52;border-color:#4f7a81}
       .controls button:last-child{color:#ffd9dc;background:#3c2a30;border-color:#79565d}
       button:disabled{opacity:.48;cursor:not-allowed}
       button:hover:not(:disabled){filter:brightness(1.15)}
@@ -514,6 +654,17 @@
       .dailyAdvice{font-size:11px;line-height:1.5;color:#f8deb9;border:1px solid #8c714e;
         background:rgba(101,72,36,.2);padding:10px;border-radius:9px;margin:0 0 10px}
       section.collapsed .extra{display:none}
+      .sessionBox{display:block;margin-top:10px;padding:8px 10px;border:1px solid #41666a;border-radius:9px;background:rgba(5,30,34,.22);font-size:11.5px;color:#dcebe8}
+      .sessionBox[hidden]{display:none}
+      .sumRow{display:flex;justify-content:space-between;gap:10px;line-height:1.7}
+      .sumRow span{color:var(--tq-muted-light)}
+      .sumRow b{font-variant-numeric:tabular-nums;color:#f6fffc;text-align:right}
+      .sessionBox details{margin:0}
+      .sessionBox summary{cursor:pointer;color:var(--tq-accent-light);font-weight:700;line-height:1.8}
+      .skipTitle{margin:6px 0 2px;color:var(--tq-muted-light)}
+      #skipList{margin:0;padding-left:18px;max-height:120px;overflow:auto}
+      #skipList li{line-height:1.5;overflow-wrap:anywhere}
+      #skipList a{color:var(--tq-accent-light)}
       section.collapsed .body{padding-top:10px}
       [hidden]{display:none!important}
       @media(prefers-reduced-motion:reduce){button,.bar span{transition:none}
@@ -522,7 +673,7 @@
       <div class="top" id="grip" title="Glisse pour déplacer le panneau">
         <img class="logo" id="logo" alt="" width="30" height="30" src="data:image/png;base64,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">
         <div class="titles"><p class="brand">TQIDr Labs</p>
-          <h2>Invitations réactions</h2><p class="modeLine" id="mode"></p>
+          <h2>Invitations réactions</h2><p class="modeLine"><span id="mode"></span><span id="ver"></span></p>
           <p class="miniCount" id="miniCount"></p></div>
         <span class="phase" id="phase">Prêt</span>
         <button class="fold" id="fold" type="button" aria-expanded="true" aria-label="Réduire le panneau" title="Réduire / agrandir">–</button>
@@ -531,25 +682,53 @@
         <div class="extra">
           <p id="line" aria-live="polite"></p>
           <p class="tech" id="tech" hidden></p>
-          <div class="metrics" aria-label="Indicateurs de la session">
-            <div class="metric"><span class="value" id="mConfirmed">0</span><span class="metric-label">Confirmées</span></div>
-            <div class="metric"><span class="value"><span id="mClicks">0</span><span class="of" id="mClicksOf"></span></span><span class="metric-label">Clics envoyés</span></div>
-            <div class="metric" id="mReviewBox" title="Clics sans confirmation visuelle et publications dont la fenêtre n’a pas pu s’ouvrir."><span class="value" id="mReview">0</span><span class="metric-label">À revoir</span></div>
+          <div class="invBox" title="Invitations envoyées dont le bouton est bien passé à « Invité(e) » à l’écran.">
+            <div class="invRow"><span class="invLabel">Invitations envoyées</span><span><b class="invValue" id="mConfirmed">0</b><span class="of" id="invMax"></span></span></div>
+            <div class="bar" id="bar" role="progressbar" aria-label="Invitations envoyées par rapport au maximum fixé" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="barFill"></span></div>
           </div>
-          <div class="progress" id="progressWrap" hidden>
-            <div class="progressRow"><span>Plafond d’invitations</span><span id="progressText"></span></div>
-            <div class="bar" id="bar" role="progressbar" aria-label="Progression vers le plafond d’invitations" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="barFill"></span></div>
+          <div class="duo" id="duo" hidden>
+            <div class="card"><p class="cardTitle">Publications</p>
+              <div class="sumRow"><span>Passées manuellement</span><b id="sSkips">0</b></div>
+              <div class="sumRow"><span>Total session</span><b id="sPosts">0</b></div>
+              <div class="subRow" id="sPostsSub">&nbsp;</div>
+            </div>
+            <div class="card"><p class="cardTitle">Réactions</p>
+              <div class="sumRow" title="Réactions analysées / nombre de réactions de la publication. Le nombre affiché par Facebook sert de repère pendant l’analyse ; à la fin, seules les réactions réellement analysées sont retenues."><span id="sCurrentLabel">En cours</span><b id="sCurrent">—</b></div>
+              <div class="sumRow" title="Réactions analysées depuis le début de la session / total attendu (publications terminées + publication en cours)."><span>Total session</span><b id="sReactions">0</b></div>
+              <div class="subRow"><div class="miniBar" id="curBar" hidden><span id="curBarFill"></span></div></div>
+            </div>
           </div>
           <p id="dailyAdvice" class="dailyAdvice" hidden><strong>Conseil de prudence :</strong> limite de préférence les invitations à <strong>100 par jour</strong> pour réduire le risque de restriction temporaire par Facebook. Ce seuil n'est pas officiellement garanti. <strong>Tu peux choisir de poursuivre</strong> avec « Reprendre » : une confirmation sera demandée avant prolongation.</p>
         </div>
+        <div class="controlsSkip"><button id="skip" type="button" title="Abandonne la publication en cours (sans la terminer) et passe à la suivante.">Passer cette publication</button></div>
         <div class="controls"><button id="pause" type="button">Pause</button>
         <button id="stop" type="button">Arrêter</button></div>
-        <small class="extra" id="stats" hidden></small>
+        <div class="extra sessionBox" id="stats">
+          <details id="more"><summary>Détails<span class="detailsHint" id="detailsHint"></span></summary>
+          <div class="sumRow" id="dZeroRow" title="Publications vérifiées qui n’ont aucune réaction (0 J’aime) : il n’y a personne à inviter. Ce n’est pas une anomalie."><span>Publications sans réaction (0 J’aime)</span><b id="dZero">0</b></div>
+          <div class="sumRow" id="mReviewBox" title="Anomalies techniques : clics sans confirmation visuelle, publications impossibles à ouvrir ou dont les réactions sont restées inaccessibles. Le bouton Rapport télécharge le diagnostic (anonymisé) à envoyer."><span>Anomalies</span><span class="anomaly"><button class="report" id="report" type="button" title="Télécharger le rapport de diagnostic de la session (anonymisé)">Rapport</button><b id="mReview">0</b></span></div>
+          <div class="sumRow" id="dSecurityRow"><span>Ignorées par sécurité (sondages)</span><b id="dSecurity">0</b></div>
+          <div id="skipListWrap" hidden><p class="skipTitle">Publications passées manuellement :</p><ol id="skipList"></ol></div>
+          </details>
+        </div>
       </div></section>`;
     line = shadow.getElementById('line'); stats = shadow.getElementById('stats');
     pauseButton = shadow.getElementById('pause'); stopButton = shadow.getElementById('stop');
+    skipButton = shadow.getElementById('skip');
     // Le logo est embarqué (aucune ressource web exposée) ; s'il est bloqué, on le masque.
     shadow.getElementById('logo').addEventListener('error', event => { event.target.hidden = true; });
+    // 3.0.8 — Bouton « Suivant » demandé explicitement : abandonne la
+    // publication EN COURS (sans la terminer) et passe à la suivante, pour
+    // tester le passage de publication en publication ou sauter
+    // volontairement une publication déjà recontrôlée récemment. N'arrête
+    // ni ne met en pause le parcours : un seul drapeau est levé, consommé
+    // au prochain point de contrôle (voir checkPause / abandonCurrentPostForSkip).
+    skipButton.addEventListener('click', () => {
+      if (state.mode !== 'page' || (state.phase !== 'running' && state.phase !== 'paused')) return;
+      state.skipRequested = true;
+      if (state.phase === 'paused') resume();
+      else renderOverlay();
+    });
     pauseButton.addEventListener('click', () => {
       if (state.phase === 'done' && state.limitReached) {
         const nextLimit = state.limit + state.batchLimit;
@@ -558,6 +737,7 @@
       else pause();
     });
     stopButton.addEventListener('click', stop);
+    shadow.getElementById('report').addEventListener('click', downloadReport);
     // Affichage uniquement : réduire / agrandir et déplacer le panneau.
     const panelRoot = shadow.querySelector('section'), foldButton = shadow.getElementById('fold');
     foldButton.addEventListener('click', () => {
@@ -590,6 +770,24 @@
     document.documentElement.appendChild(overlay);
     renderOverlay();
   }
+  // 3.0.14 — Téléchargement direct du rapport depuis le panneau (même
+  // contenu anonymisé que « Copier le diagnostic » de la popup), copié aussi
+  // dans le presse-papiers quand le navigateur le permet.
+  function downloadReport() {
+    const button = overlay?.shadowRoot?.getElementById('report');
+    let text = '';
+    try { text = JSON.stringify(safeDiagnosisReport(), null, 2); } catch (error) { text = String(error?.message || error); }
+    try {
+      const url = URL.createObjectURL(new Blob([text], {type: 'application/json'}));
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+      a.href = url; a.download = `tqidr-diagnostic-${stamp}.json`;
+      (overlay.shadowRoot || document.body).appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch { /* le presse-papiers sert de repli */ }
+    try { navigator.clipboard?.writeText(text).catch(() => {}); } catch { /* facultatif */ }
+    if (button) { button.textContent = 'Téléchargé ✓'; setTimeout(() => { button.textContent = 'Rapport'; }, 2500); }
+  }
   function renderOverlay() {
     if (!overlay?.isConnected) return;
     const panel = overlay.shadowRoot, $ = id => panel.getElementById(id);
@@ -598,41 +796,97 @@
     $('tech').textContent = tech ? `Détail technique : ${tech}` : '';
     $('tech').hidden = !tech;
     $('mode').textContent = calibrationArmed ? 'Mode calibrage' : (state.mode === 'page' ? 'Mode Page entière' : 'Mode manuel');
+    $('ver').textContent = extVersion ? ` · v${extVersion}` : '';
     const c = state.confirmed;
     // Valeurs d'affichage uniquement ; l'état de l'automatisation est inchangé.
-    const unconfirmed = state.verifying ? 0 : Math.max(0, state.attempts - c);
-    const review = unconfirmed + (state.mode === 'page' ? state.failures : 0);
+    const review = anomalyCount();
     const phaseLabels = {idle:'Prêt',calibrating:'Calibrage',running:'En cours',paused:'En pause',done:'Terminé',stopped:'Arrêté',error:'Erreur'};
     panel.querySelector('section').dataset.phase = state.phase;
     $('phase').textContent = phaseLabels[state.phase] || 'Prêt';
-    $('mConfirmed').textContent = c.toLocaleString('fr-FR');
-    $('mClicks').textContent = state.attempts.toLocaleString('fr-FR');
-    $('mClicksOf').textContent = state.limit > 0 ? ` / ${state.limit.toLocaleString('fr-FR')}` : '';
-    $('mReview').textContent = review.toLocaleString('fr-FR');
-    $('mReviewBox').classList.toggle('warn', review > 0);
+    const fr = n => Number(n || 0).toLocaleString('fr-FR');
+    // 3.0.17 — Une seule mention « Invitations envoyées » : le nombre
+    // confirmé à l'écran, avec la jauge vers le maximum fixé s'il y en a un.
+    $('mConfirmed').textContent = fr(c);
     const hasLimit = state.limit > 0;
-    $('progressWrap').hidden = !hasLimit;
+    $('invMax').textContent = hasLimit ? ` / ${fr(state.limit)} max` : '';
+    $('bar').hidden = !hasLimit;
     if (hasLimit) {
       const percent = Math.max(0, Math.min(100, Math.round(state.attempts / state.limit * 100)));
       $('barFill').style.width = percent + '%';
       $('bar').setAttribute('aria-valuenow', String(percent));
-      $('progressText').textContent = `${state.attempts.toLocaleString('fr-FR')} / ${state.limit.toLocaleString('fr-FR')} · ${percent} %`;
     }
-    $('miniCount').textContent = `${c.toLocaleString('fr-FR')} confirmée${c === 1 ? '' : 's'} · ${state.attempts.toLocaleString('fr-FR')} clic${state.attempts === 1 ? '' : 's'}`;
-    // Détail secondaire seulement (le mode manuel n'en a pas : pas de doublon avec les chiffres ci-dessus).
-    const detailText = state.mode === 'page'
-      ? `${state.posts} publication(s) finie(s) · ${state.opens} fenêtre(s) ouverte(s) · ${state.visibleUnrecognized} indices visibles non reconnus · ${state.noReactionEvidence} sans indice détecté · ${state.securitySkipped} ignorée(s) par sécurité · ${state.failures} non ouverte(s)`
-      : '';
-    stats.textContent = detailText; stats.hidden = !detailText;
+    $('miniCount').textContent = `${fr(c)} invitation${c === 1 ? '' : 's'} envoyée${c === 1 ? '' : 's'}`;
+    $('mReview').textContent = fr(review);
+    // 3.0.20 — Volet Détails replié : les anomalies restent signalées sur son titre.
+    $('detailsHint').textContent = review > 0 ? `· ${fr(review)} anomalie${review === 1 ? '' : 's'}` : '';
+    $('mReviewBox').classList.toggle('warn', review > 0);
+    const page = state.mode === 'page';
+    $('duo').hidden = !page;
+    $('dZeroRow').hidden = !page; $('dSecurityRow').hidden = !page;
+    if (page) {
+      const concluded = state.posts + state.inaccessible + state.failures + state.manualSkips + state.pollsSkipped;
+      const inProgress = !!pendingPost && (state.phase === 'running' || state.phase === 'paused');
+      $('sPosts').textContent = inProgress ? `${fr(concluded)} / ${fr(concluded + 1)}` : `${fr(concluded)} / ${fr(concluded)}`;
+      $('sPostsSub').textContent = inProgress ? 'en cours' : '\u00a0';
+      $('sSkips').textContent = fr(state.manualSkips);
+      // 3.0.18 — Uniquement les réactions constatées par l'extension.
+      const curSeen = inProgress ? Math.max(listSeen, pendingPost?.reactionsSeen || 0) : 0;
+      // 3.0.19 — Progression : analysées / total de la publication. Le total
+      // affiché par Facebook (fenêtre ou page Statistiques) sert de repère
+      // pendant l'analyse ; il n'est jamais inférieur au nombre analysé, et à
+      // la fin seule la valeur analysée est retenue (cumul de session).
+      const announced = inProgress ? (listAnnounced ?? pendingPost?.statsReactionTotal ?? null) : null;
+      const curTotal = announced != null ? Math.max(announced, curSeen) : null;
+      $('sCurrent').textContent = !inProgress ? '—' : curTotal != null ? `${fr(curSeen)} / ${fr(curTotal)}` : fr(curSeen);
+      const sessionSeen = state.reactionsSeen + curSeen;
+      const sessionTotal = state.reactionsSeen + (curTotal ?? curSeen);
+      $('curBar').hidden = !(inProgress && curTotal);
+      if (inProgress && curTotal) $('curBarFill').style.width = Math.min(100, Math.round(curSeen / curTotal * 100)) + '%';
+      // « En cours » est aussi le nom d'une phase (« Running ») : libellé posé ici selon la langue.
+      $('sCurrentLabel').textContent = ({en:'Current post',es:'En curso',it:'In corso',de:'Aktuell',pt:'Em curso',ru:'Текущая',ar:'الحالية'})[window.TQ_I18N?.lang] || 'En cours';
+      $('sReactions').textContent = `${fr(sessionSeen)} / ${fr(sessionTotal)}`;
+      $('dZero').textContent = fr(state.zeroReactions);
+      $('dSecurity').textContent = fr(state.securitySkipped);
+      const list = $('skipList');
+      $('skipListWrap').hidden = skippedPosts.length === 0;
+      if (list.childElementCount !== skippedPosts.length) {
+        list.replaceChildren(...skippedPosts.map(item => {
+          const li = document.createElement('li');
+          const text = item.snippet ? `${item.label} — ${item.snippet}…` : item.label;
+          if (item.link) {
+            const a = document.createElement('a');
+            a.href = item.link; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = text;
+            li.appendChild(a);
+          } else li.textContent = `${text} (lien introuvable)`;
+          return li;
+        }));
+      }
+    }
     const active = state.phase === 'running' || state.phase === 'paused';
     const canContinue = state.phase === 'done' && state.mode === 'page' && state.limitReached && state.batchLimit > 0;
     $('dailyAdvice').hidden = !(canContinue && state.limit + state.batchLimit > 100);
     pauseButton.disabled = !active && !canContinue;
     pauseButton.textContent = canContinue ? `Reprendre (+${state.batchLimit.toLocaleString('fr-FR')})` : state.phase === 'paused' ? 'Reprendre' : 'Pause';
     stopButton.disabled = !(active || state.phase === 'calibrating');
+    // 3.0.8 — « Suivant » n'a de sens qu'en mode Page entière (parcours
+    // publication par publication) et pendant que le parcours tourne.
+    skipButton.disabled = !(active && state.mode === 'page') || state.skipRequested;
+    skipButton.textContent = state.skipRequested ? 'Passage en cours…' : 'Passer cette publication';
     try { window.TQ_I18N?.translateTree(panel); } catch { /* traduction facultative */ }
   }
-  function update(phase, detail) { state.phase = phase; state.detail = detail; renderOverlay(); }
+  // 3.0.20 — Le rapport du dernier parcours est conservé (stockage local de
+  // l'extension) : après un rechargement de la page, « Rapport » / « Copier
+  // le diagnostic » le joignent encore, au lieu d'un rapport vide.
+  let persistTimer = 0, previousReport = null;
+  try { chrome.storage.local.get('tqLastReport').then(v => { previousReport = v?.tqLastReport || null; }).catch(() => {}); } catch { /* facultatif */ }
+  function persistReport() {
+    if (state.mode !== 'page' || state.phase === 'idle') return;
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      try { chrome.storage.local.set({tqLastReport: {enregistre_le: new Date().toISOString(), rapport: diagnosisReport()}}).catch(() => {}); } catch { /* contexte d'extension invalidé */ }
+    }, 1200);
+  }
+  function update(phase, detail) { state.phase = phase; state.detail = detail; renderOverlay(); persistReport(); }
   function pause() {
     if (state.phase === 'running') { state.paused = true; state.pauseReason = ''; update('paused','En pause. Clique sur Reprendre pour continuer.'); }
     return own();
@@ -643,6 +897,23 @@
     update('running', 'Reprise du traitement…');
     if (!state.workerActive) launchWorker(state.runId);
     return own();
+  }
+  // 3.0.8 — Bouton « Suivant » : abandonne la publication EN COURS (celle que
+  // pendingPost désigne), sans la marquer terminée côté invitations, puis
+  // laisse runPage() passer normalement à la publication suivante. On
+  // efface le drapeau AVANT le nettoyage pour que closeReactions/closePostAway
+  // (qui dépendent eux aussi de checkPause) ne s'interrompent pas à leur tour.
+  async function abandonCurrentPostForSkip(id) {
+    state.skipRequested = false;
+    if (pendingPost) {
+      skippedPosts.push({label: state.current || 'Publication', link: pendingPost.link || null, snippet: pendingPost.snippet || ''});
+      listSeen = 0; listAnnounced = null;
+    }
+    update('running', `${state.current || 'Publication'} : passée manuellement, sans la terminer.`);
+    try { if (reactionDialog()) await closeReactions(id); } catch { /* best effort */ }
+    try { if (state.onPageDetour) await closePostAway(id, true); } catch { /* best effort */ }
+    state.manualSkips++;
+    pendingPost = null;
   }
   // Reprise spécifique au plafond : ne réinitialise NI le défilement du fil,
   // NI la publication/la modale en cours, NI les publications déjà vues.
@@ -683,8 +954,12 @@
     return own();
   }
   async function checkPause(id) {
-    while (state.paused && !state.cancel && id === state.runId) await sleep(150);
-    return !state.cancel && id === state.runId;
+    while (state.paused && !state.cancel && !state.skipRequested && id === state.runId) await sleep(150);
+    // 3.0.8 — Le bouton « Suivant » lève state.skipRequested : on interrompt
+    // immédiatement toute attente/boucle en cours (même logique que l'arrêt),
+    // MAIS runPage() distingue ce cas d'un arrêt réel pour abandonner
+    // proprement la seule publication en cours, sans mettre fin au parcours.
+    return !state.cancel && !state.skipRequested && id === state.runId;
   }
   async function wait(id, ms) {
     const until = Date.now() + ms;
@@ -707,8 +982,13 @@
   // 2.24.6 : écart entre le total annoncé par l'onglet « Toutes » et les personnes réellement vues.
   let lastListNote = '', shortfallPosts = 0;
   const END_IDLE_SCROLLS = 5, END_IDLE_SCROLLS_SHORT = 18;   // ~5 s normal, ~16 s si la liste semble incomplète
+  // 3.0.15 — Compteurs d'affichage : personnes vues dans la liste en cours
+  // (mises à jour en direct pendant le défilement) et total annoncé par
+  // Facebook pour cette liste. Aucun effet sur les clics.
+  let listSeen = 0, listAnnounced = null;
   async function processList(id) {
     lastListNote = '';
+    listSeen = 0; listAnnounced = null;
     const rowsSeen = new WeakSet(); let seenCount = 0;
     const countRows = (sc) => {
       if (!sc) return;
@@ -716,9 +996,11 @@
         if (rowsSeen.has(row) || !row.querySelector('a[role="link"],a[href]')) continue;
         rowsSeen.add(row); seenCount++;
       }
+      if (seenCount !== listSeen) { listSeen = seenCount; renderOverlay(); }
     };
     let root = reactionDialog();
     if (!root) throw new Error('Fenêtre de réactions introuvable.');
+    try { listAnnounced = announcedReactionTotal(root); } catch { listAnnounced = null; }
     update('running',`${state.current || 'Publication'} : étape 2/2, onglet « Toutes »…`);
     const tab = allTab(root);
     if (tab) {
@@ -783,18 +1065,26 @@
       if (!(await wait(id,850))) return 'cancelled';
       const after = scroller.scrollTop;
       idleScrolls = (Math.abs(after-before) < 2 && scroller.scrollHeight <= heightBefore + 2) ? idleScrolls+1 : 0;
+      // 3.0.18 — Onglet masqué : Facebook ne charge pas la suite de la liste
+      // tant que la page n'est pas affichée ; ne jamais conclure « fin de
+      // liste » dans cet état (le parcours continue dès que l'onglet revient).
+      if (document.hidden) idleScrolls = Math.min(idleScrolls, END_IDLE_SCROLLS-1);
       update('running','Recherche dans les réactions…');
       countRows(scroller);
       if (idleScrolls >= END_IDLE_SCROLLS) {
         const total = announcedReactionTotal(root);
         const short = total != null && seenCount < total;
         if (!short) return 'complete';
+        // 3.0.18 — Seules les réactions VUES comptent. Un écart avec le total
+        // affiché par Facebook (profil bloqué, compte supprimé…) n'est pas une
+        // défaillance : la relance de la 3.0.16 a reconfirmé le même nombre
+        // (131/132, 145/146) et a été retirée. On laisse seulement à Facebook
+        // quelques secondes de plus pour charger d'éventuelles lignes tardives.
         if (idleScrolls >= END_IDLE_SCROLLS_SHORT) {
-          lastListNote = `${seenCount} personne(s) vue(s) sur ${total} annoncée(s) : Facebook n’a pas chargé le reste de la liste (ou certaines lignes n’ont pas de bouton Inviter).`;
           shortfallPosts++;
           return 'complete';
         }
-        update('running', `Fin de liste apparente : ${seenCount} personne(s) vue(s) sur ${total} annoncée(s), attente de Facebook…`);
+        update('running', 'Fin de la liste : dernière vérification du chargement…');
       }
       if (!scroller.isConnected) {
         // 2.26.0 : la zone de défilement a été remplacée par Facebook. On attend quelques secondes qu'elle
@@ -853,14 +1143,40 @@
     return (a>>>0).toString(36);
   }
   function extractPostKey(post) {
-    const hrefs = Array.from(post.querySelectorAll('a[href]')).slice(0,90).map(a=>a.getAttribute('href') || '');
+    // 3.0.18 — Preuve en direct (rapport du 10/12, anomalie e6215ddb) : la
+    // publication « Ivres, vous êtes tous d'extrême droite » avait deux clés.
+    // Son lien photo (/photo?fbid=…) n'est rendu qu'une fois l'image chargée ;
+    // avant cela, le premier lien reconnu était l'horodatage d'un COMMENTAIRE
+    // (/posts/…?comment_id=…). La publication, déjà terminée, était reprise
+    // comme une nouvelle sous une autre clé, puis échouait (« Icône des vues
+    // introuvable »). Les liens des commentaires sont désormais ignorés.
+    const hrefs = Array.from(post.querySelectorAll('a[href]'))
+      .filter(a => { const art = a.closest('[role="article"]'); return !art || art === post || art.contains(post); })
+      .slice(0,90).map(a=>a.getAttribute('href') || '');
     for (const href of hrefs) {
       try {
         const u = new URL(href,location.origin);
         if (!/facebook\.com$/i.test(u.hostname)) continue;
+        if (u.searchParams.has('comment_id') || u.searchParams.has('reply_comment_id')) continue;
         const postPath = u.pathname.match(/\/(?:posts|permalink|videos|photos|reel)\/([a-z\d_-]{5,})/i);
         if (postPath) return 'url:'+postPath[1];
         const story = u.searchParams.get('story_fbid') || (/(?:photo\.php|photo)/i.test(u.pathname) && u.searchParams.get('fbid'));
+        if (story && /^[\w-]{5,}$/.test(story)) return 'id:'+story;
+      } catch { /* lien invalide */ }
+    }
+    // 3.0.21 — Preuve en direct (rapport 3.0.20 : 46 passages sur la même
+    // publication, position 5, « mon pseudo MSN en 2002… ») : une publication
+    // TEXTE n'a parfois AUCUN lien propre ni <time> ; son seul permalien est
+    // l'horodatage d'un de ses commentaires (/posts/<id>?comment_id=…). Le
+    // chemin /posts/<id> y désigne bien CETTE publication : on l'utilise en
+    // dernier recours (jamais avant un lien propre de la publication).
+    for (const a of post.querySelectorAll('a[href*="comment_id="]')) {
+      try {
+        const u = new URL(a.getAttribute('href') || '', location.origin);
+        if (!/facebook\.com$/i.test(u.hostname)) continue;
+        const postPath = u.pathname.match(/\/(?:posts|permalink|videos|photos|reel)\/([a-z\d_-]{5,})/i);
+        if (postPath) return 'url:'+postPath[1];
+        const story = u.searchParams.get('story_fbid');
         if (story && /^[\w-]{5,}$/.test(story)) return 'id:'+story;
       } catch { /* lien invalide */ }
     }
@@ -871,7 +1187,77 @@
     if (content.length >= 60 && (timeVal || content.length >= 120)) return 'text:'+hash(timeVal+'|'+content.slice(0,320));
     return null;
   }
+  // 3.0.21 — Toutes les identités connues d'une publication : liens propres,
+  // permalien via les horodatages de ses commentaires, et texte du message à
+  // sa position dans le fil. Une publication déjà prise en charge sous L'UNE
+  // d'elles n'est jamais reprise, même si sa clé principale change entre deux
+  // passages (lien photo chargé en différé, carte reconstruite au retour).
+  let seenIdentities = new Set();
+  // 3.0.26 — Positions du fil ([aria-posinset]) déjà prises en charge dans la
+  // session (mises en file, reconnues déjà vues, ou signalées introuvables).
+  // Conservé à travers Pause/Reprendre ; remis à zéro à chaque nouvelle session.
+  let handledPositions = new Set(), seqPos = 0, seqTries = 0;
+  // 3.0.27 — Publications mises de côté (anomalies) à réessayer UNE fois, en
+  // bas du fil : {pos, key, counter:'failures'|'inaccessible', retried}.
+  let retryRecords = [], retryingPositions = new Set(), feedEndSince = 0;
+  function recordForRetry(pos, key, counter) {
+    if (!pos || retryRecords.some(r=>r.pos===pos && !r.retried)) return;
+    if (retryingPositions.has(pos)) { retryingPositions.delete(pos); return; }   // déjà réessayée : l'anomalie reste
+    retryRecords.push({pos, key, counter, retried:false});
+  }
+  function postPosition(post) {
+    const own=post?.closest?.('[aria-posinset]');
+    if (own) return Number(own.getAttribute('aria-posinset'))||null;
+    const inner=post?.querySelectorAll?.('[aria-posinset]');
+    return inner && inner.length===1 ? (Number(inner[0].getAttribute('aria-posinset'))||null) : null;
+  }
+  function postIdentities(post) {
+    const ids = new Set();
+    try {
+      for (const a of post.querySelectorAll('a[href]')) {
+        const art = a.closest('[role="article"]');
+        const inOwnBody = !art || art === post || art.contains(post);
+        const href = a.getAttribute('href') || '';
+        if (!inOwnBody && !/comment_id=/.test(href)) continue;   // lien quelconque écrit dans un commentaire
+        try {
+          const u = new URL(href, location.origin);
+          if (!/facebook\.com$/i.test(u.hostname)) continue;
+          const postPath = u.pathname.match(/\/(?:posts|permalink|videos|photos|reel)\/([a-z\d_-]{5,})/i);
+          if (postPath) ids.add('url:'+postPath[1]);
+          const story = u.searchParams.get('story_fbid') || (/(?:photo\.php|photo)/i.test(u.pathname) && u.searchParams.get('fbid'));
+          if (story && /^[\w-]{5,}$/.test(story)) ids.add('id:'+story);
+        } catch { /* lien invalide */ }
+      }
+      const pos = post.closest?.('[aria-posinset]')?.getAttribute('aria-posinset') || '';
+      const msg = clean(post.querySelector('[data-ad-preview="message"],[data-ad-comet-preview="message"]')?.innerText || '');
+      if (pos && msg.length >= 12) ids.add('msg:'+pos+'|'+hash(msg.slice(0,300)));
+      // 3.0.22 — Publication sans lien ni bloc message (texte sur fond
+      // coloré) : identité = position + texte de la carte sans chiffres (les
+      // compteurs de vues/réactions et « il y a N h » changent entre deux
+      // passages) ni bruit « Facebook Facebook… » ajouté par Facebook.
+      if (pos && !ids.size) {
+        const body = clean(post.innerText || '').replace(/^(?:Facebook\s*)+/, '').replace(/[\d\s.,·:]+/g, '').slice(0, 220);
+        if (body.length >= 30) ids.add('txt:'+pos+'|'+hash(body));
+      }
+    } catch { /* identité facultative */ }
+    return ids;
+  }
+  function rememberPost(post) { for (const id of postIdentities(post)) seenIdentities.add(id); }
+  function alreadyTaken(post) { for (const id of postIdentities(post)) if (seenIdentities.has(id)) return true; return false; }
+  // 3.0.18 — Une carte déjà identifiée garde sa première clé, même si un
+  // lien (photo chargée en différé) disparaît ou apparaît entre deux relevés.
+  const elementHandles = new WeakMap();
   function postHandle(post) {
+    // Garde-fou : si Facebook réutilisait la carte pour une autre position
+    // du fil, la clé est recalculée (jamais une publication sautée).
+    const pos = post.closest?.('[aria-posinset]')?.getAttribute('aria-posinset') || '';
+    const known = elementHandles.get(post);
+    if (known && known.pos === pos) return known.handle;
+    const handle = postHandleFresh(post);
+    elementHandles.set(post, {handle, pos});
+    return handle;
+  }
+  function postHandleFresh(post) {
     const stable = extractPostKey(post);
     // Sans permalien ni horodatage vérifiable, un hash de texte seul peut
     // identifier à tort deux publications distinctes comme une seule. Dans
@@ -886,17 +1272,49 @@
   // créateur possède des boutons de suppression d'options). Leur structure
   // a déjà provoqué l'ouverture réelle de « Supprimer l'option ».
   // Un faux positif est acceptable : mieux vaut IGNORER une publication.
+  // 3.0.16 — Preuve en direct (publication « Ivres, vous êtes tous d'extrême
+  // droite. », 146 réactions, 68 commentaires) : sur la page Statistiques, la
+  // portée de la publication contient aussi ses commentaires. L'un d'eux
+  // disait « c'est un sondage ? » : isPollPost() voyait le mot « sondage » et
+  // déclarait un sondage — aucune case, aucun pourcentage —, si bien que la
+  // barre « Voir qui a réagi », présente dès 1,2 s, était refusée pendant 35 s.
+  // Les commentaires ([role="article"] imbriqués) sont désormais exclus de
+  // toute la détection de sondage : seul le contenu propre de la publication
+  // compte (un vrai sondage n'est jamais dans un commentaire).
+  function nestedComments(post) {
+    // Commentaires de premier niveau seulement (une réponse est déjà
+    // contenue dans le texte de son commentaire parent).
+    return Array.from(post.querySelectorAll('[role="article"]')).filter(a => {
+      if (a === post) return false;
+      // Garde-fou : jamais exclure un bloc portant le corps de la publication.
+      if (a.querySelector('[data-ad-preview="message"],[data-ad-comet-preview="message"]')) return false;
+      const up = a.parentElement?.closest('[role="article"]');
+      return !up || up === post || !post.contains(up);
+    });
+  }
+  function inComment(el, post) {
+    const art = el.closest('[role="article"]');
+    return !!art && art !== post && post.contains(art);
+  }
+  function postOwnText(post) {
+    let text = post.innerText || '';
+    for (const comment of nestedComments(post)) {
+      const t = comment.innerText || '';
+      if (t) text = text.replace(t, ' ');
+    }
+    return text;
+  }
   function isPollPost(post) {
     if (!post || !post.isConnected) return false;
-    const text=normalizedReactionLabel(clean(post.innerText||'').slice(0,18000));
+    const text=normalizedReactionLabel(clean(postOwnText(post)).slice(0,18000));
     // Intitulés explicites, même si les résultats sont présentés en lecture seule.
-    if (/(?:\bsondage\b|\bpoll\b|\bencuesta\b|ajouter une option|a[ñn]adir una opci[oó]n|supprimer l['’]option|supprimer cette option|eliminar (?:la|esta) opci[oó]n|option du sondage|poll option|delete poll|poll results?|resultats? du sondage|resultados de la encuesta)/i.test(text)) return true;
-    const removeControl=Array.from(post.querySelectorAll('button,[role="button"],[aria-label],[title]')).some(el=>
+    if (/(?:\bsondage\b|\bpoll\b|\bencuesta\b|ajouter une option|a[ñn]adir una opci[oó]n|supprimer l['’]option|supprimer cette option|eliminar (?:la|esta) opci[oó]n|option du sondage|poll option|delete poll|poll results?|resultats? du sondage|resultados de la encuesta|\bsondaggio\b|\bumfrage\b|\bsondagem\b|\benquete\b|опрос|استطلاع)/i.test(text)) return true;
+    const removeControl=Array.from(post.querySelectorAll('button,[role="button"],[aria-label],[title]')).filter(el=>!inComment(el,post)).some(el=>
       /(?:supprimer|delete|remove|retirer|effacer|eliminar|borrar|quitar).{0,32}(?:option|choix|sondage|poll|opci[oó]n|encuesta)|(?:option|choix|poll|opci[oó]n).{0,32}(?:supprimer|delete|remove|eliminar|borrar)/i.test(clean([
         el.getAttribute('aria-label'),el.getAttribute('title'),el.innerText?.slice(0,90)
       ].filter(Boolean).join(' '))));
     if (removeControl) return true;
-    const voteWidgets=post.querySelector('[role="checkbox"],input[type="checkbox"],[role="radio"],input[type="radio"],[role="progressbar"]');
+    const voteWidgets=Array.from(post.querySelectorAll('[role="checkbox"],input[type="checkbox"],[role="radio"],input[type="radio"],[role="progressbar"]')).find(el=>!inComment(el,post));
     const percentages=(text.match(/(?:^|\s)\d{1,3}(?:[.,]\d+)?\s*%/g)||[]).length;
     return !!voteWidgets && (percentages>=1 || /(?:voter|votez|votes?\b|votar|votos?\b|choisir une reponse|choose an answer|elige una respuesta)/i.test(text));
   }
@@ -910,7 +1328,7 @@
       action.getAttribute('aria-label'), action.getAttribute('title'),
       (action.innerText||'').slice(0,110)
     ].filter(Boolean).join(' ')));
-    return /(?:supprimer|delete|remove|retirer|effacer|modifier|edit|ajouter une option|add poll option|voter|vote now|eliminar|borrar|editar|a[ñn]adir una opci[oó]n|votar)/i.test(descriptor);
+    return /(?:supprimer|delete|remove|retirer|effacer|modifier|edit|ajouter une option|add poll option|voter|vote now|eliminar|borrar|editar|a[ñn]adir una opci[oó]n|votar|elimina|rimuovi|modifica|aggiungi un'opzione|vota\b|loschen|entfernen|bearbeiten|abstimmen|option hinzufugen|remover|apagar|adicionar opcao|удалить|изменить|редактировать|голосовать|проголосовать|добавить вариант|حذف|تعديل|زالة|تصويت|صوت)/i.test(descriptor);   // 3.0.29 — + AR   // 3.0.28 — + IT/DE/PT/RU
   }
   function postIsPinned(post) {
     // Ne lire que les premiers mots : un post parlant d'un contenu "épinglé" n'est pas nécessairement épinglé.
@@ -920,12 +1338,42 @@
     if (!node || !node.isConnected) return 0;
     let score=0;
     if (node.matches('article,[role="article"],[data-pagelet*="FeedUnit"],[data-testid="fbfeed_story"]')) score+=4;
-    if (node.querySelector('a[href*="/posts/"],a[href*="story_fbid="],a[href*="story.php"],a[href*="permalink.php"]')) score+=3;
+    if (node.querySelector(POST_LINK_SELECTOR)) score+=3;
     if (node.querySelector('div[data-ad-preview="message"],div[data-ad-comet-preview="message"],time,abbr[data-utime]')) score+=2;
-    const txt=clean(node.innerText||'');
-    if (/(?:commenter|comment|partager|share|comentar|compartir)/i.test(txt) && /(?:j’aime|j'aime|like|me gusta)/i.test(txt)) score+=2;
+    if (hasOwnEngagementBar(node)) score+=2;
     if (node.querySelector('img[alt],svg,[role="img"]')) score++;
+    // 3.0.22 — Preuve en direct (position 17, « Ivre, si tu bois pas un p'tit
+    // coup avec moi… », 11 réactions, 3 702 vues) : une publication TEXTE SUR
+    // FOND COLORÉ n'a ni bloc message, ni lien, ni <time> : score 3, jamais
+    // collectée, sautée sans trace. Sur cette Page, [aria-posinset] marque
+    // chaque vraie publication du fil (preuve 3.0.12) : une carte du fil
+    // portant sa propre barre d'action est une publication.
+    if (node.matches('[aria-posinset]') && hasOwnEngagementBar(node)) score+=2;
     return score;
+  }
+  // 3.0.11 — Preuve en direct : sur une publication Booster (lien d'actualité),
+  // le bloc d'aperçu du lien PARTAGÉ (image + titre, sans son propre bouton
+  // J'aime/Commenter/Partager) obtenait un score de 5-6 via les seuls critères
+  // lien + aperçu/horodatage + image — suffisant pour que collectPosts() le
+  // préfère au conteneur complet de la publication, qui lui portait pourtant
+  // la VRAIE barre d'action (Like/Comment/Partager/Vues), restée hors de ce
+  // bloc. La publication entière était alors exclue au profit d'un sous-bloc
+  // sans aucun bouton exploitable (relevé de bas de page vide, 3.0.9/3.0.10).
+  // hasOwnEngagementBar() isole ce critère texte (seul signe fiable d'une
+  // VRAIE barre d'action propre) pour l'exiger explicitement avant qu'un
+  // sous-bloc ne soit considéré comme une publication indépendante à part
+  // entière (voir les deux usages dans collectPosts() ci-dessous).
+  function hasOwnEngagementBar(node) {
+    // 3.0.12 — Preuve en direct : sur une VRAIE publication entièrement rendue
+    // (ex. « 729 vues… Commenter en tant que Ivre, »), le mot « Commenter »
+    // est bien présent dans le texte visible, mais PAS le mot « J'aime » —
+    // le bouton de réaction par défaut ne porte ce mot que dans son
+    // aria-label (« Réagir avec J'aime… »), jamais dans son texte affiché.
+    // Exiger les deux mots rejetait donc aussi de VRAIES publications. Le mot
+    // commenter/partager seul suffit déjà à écarter les blocs structurels
+    // (voir ci-dessous) : aucun des deux n'en contient la moindre trace.
+    const txt=clean(node.innerText||'');
+    return /(?:commenter|comment|partager|share|comentar|compartir|commenta|condividi|kommentieren|teilen|partilhar|compartilhar|комментировать|комментарий|поделиться|تعليق|مشاركة)/i.test(txt);
   }
   function likelyPost(node) {
     if (!node || !node.isConnected || node.closest('[role="dialog"],[aria-modal="true"],[data-fb-reactions-tool]')) return false;
@@ -940,15 +1388,44 @@
     if (!anchor || anchor.closest('[role="dialog"],[aria-modal="true"],[data-fb-reactions-tool]')) return null;
     const main=document.querySelector('main,[role="main"]');
     if (main && !main.contains(anchor)) return null;
+    // 3.0.12 — Preuve en direct : sur cette Page, le fil marque chaque VRAIE
+    // publication par [aria-posinset] (jamais [role="article"], réservé aux
+    // commentaires). Un lien situé dans le bloc « Voir plus de commentaires »
+    // (ex. réponse d'un commentateur) n'a pas de [role="article"] propre ici,
+    // mais reste bien contenu dans la carte [aria-posinset] de la publication
+    // qui le porte : sans cette priorité, le repli générique ci-dessous
+    // pouvait remonter seulement jusqu'à ce petit bloc de commentaire (assez
+    // grand et riche en texte/lien pour passer le score), au lieu de la
+    // publication entière — exactement ce que la règle « jamais les
+    // commentaires » interdit de traiter. Toujours préférer la carte entière
+    // dès qu'elle existe.
+    const posCard=anchor.closest('[aria-posinset]');
+    if (posCard && likelyPost(posCard)) return posCard;
     const standard=anchor.closest('[role="article"],article,[data-pagelet*="FeedUnit"],[data-testid="fbfeed_story"]');
     if (standard && likelyPost(standard)) return standard;
+    // 3.0.12 — Preuve en direct : sur la Page elle-même (pas seulement dans le
+    // fil), ce repli générique « remontait » depuis un lien quelconque
+    // (photo de couverture, grille « Toutes les photos » du bloc
+    // Informations, liens légaux du bas de Page) jusqu'à des conteneurs
+    // structurels n'ayant RIEN d'une publication — mais assez larges/hauts et
+    // contenant un lien « /photo » + une image pour atteindre le score de 4.
+    // Chacun entrait alors dans la file de traitement, pour finir par brûler
+    // tout le budget de patience de l'ouverture des statistiques (« Icône des
+    // vues introuvable », relevés de bas de page = bouton « Changer la photo
+    // de couverture » ou liens « Confidentialité »/« Cookies », jamais une
+    // vraie barre J'aime/Commenter/Partager). Exiger ici la preuve textuelle
+    // d'une véritable barre d'action (hasOwnEngagementBar, déjà utilisée pour
+    // la déduplication ci-dessous) écarte ces blocs sans risque : une
+    // publication réelle pas encore rendue est simplement ignorée pour ce
+    // passage et retrouvée au prochain parcours de collectPosts(), exactement
+    // comme une carte virtualisée (cf. 3.0.9).
     let fallback=null;
     for (let node=anchor.parentElement,depth=0;node && node!==document.body && depth<17;node=node.parentElement,depth++) {
       if (node.matches('main,[role="main"],[role="feed"]')) break;
       const r=rect(node);
       if (!r || r.width<250 || r.width>1400 || r.height<115 || r.height>5000) continue;
       const score=postIndicators(node);
-      if (score>=4 && node.querySelector('a[href*="/posts/"],a[href*="story_fbid="],a[href*="story.php"],a[href*="permalink.php"]')) {
+      if (score>=4 && node.querySelector(POST_LINK_SELECTOR) && hasOwnEngagementBar(node)) {
         fallback=node;
         // Les petits conteneurs qui englobent seulement le lien de date ne sont pas des posts.
         if (r.height>=145 && (node.querySelector('[role="button"],button') || clean(node.innerText).length>=65)) break;
@@ -961,10 +1438,10 @@
     const base=Array.from(document.querySelectorAll(selectors)).filter(likelyPost);
     // Préférer les articles eux-mêmes, pas le conteneur global contenant plusieurs publications.
     const nested=base.filter(node=>!base.some(child=>child!==node && node.contains(child) &&
-      (child.matches('[role="article"],article') || postIndicators(child)>=5)));
+      (child.matches('[role="article"],article') || (postIndicators(child)>=5 && hasOwnEngagementBar(child)))));
     // De nombreuses interfaces Pages n'utilisent ni role=article ni les anciens data-pagelet.
     // Retrouver les cartes autour d'un lien de publication ou d'une ligne de réactions.
-    const anchors=Array.from(document.querySelectorAll('main a[href*="/posts/"],main a[href*="story.php"],main a[href*="permalink.php"],main a[href*="story_fbid="], [role="main"] a[href*="/posts/"],[role="main"] a[href*="story.php"],[role="main"] a[href*="permalink.php"],main img[alt],main [role="img"][aria-label],main svg[aria-label],[role="main"] img[alt],[role="main"] svg[aria-label],main [role="toolbar"][aria-label*="réagi"],main [role="toolbar"][aria-label*="reacted"],[role="main"] [role="toolbar"][aria-label*="réagi"]'));
+    const anchors=Array.from(document.querySelectorAll('main a[href*="/posts/"],main a[href*="story.php"],main a[href*="permalink.php"],main a[href*="story_fbid="],main a[href*="fbid="],main a[href*="/photo"], [role="main"] a[href*="/posts/"],[role="main"] a[href*="story.php"],[role="main"] a[href*="permalink.php"],[role="main"] a[href*="fbid="],[role="main"] a[href*="/photo"],main img[alt],main [role="img"][aria-label],main svg[aria-label],[role="main"] img[alt],[role="main"] svg[aria-label],main [role="toolbar"][aria-label*="réagi"],main [role="toolbar"][aria-label*="reacted"],[role="main"] [role="toolbar"][aria-label*="réagi"]'));
     const discovered=[];
     for (const anchor of anchors.slice(0,1200)) {
       if (anchor.matches('img,[role="img"],svg')) {
@@ -976,7 +1453,7 @@
     const combined=[...nested,...discovered];
     const unique=Array.from(new Set(combined));
     const pruned=unique.filter(node=>!unique.some(child=>child!==node && node.contains(child) &&
-      (child.matches('[role="article"],article') || (postIndicators(child)>=5 && rect(child)?.height>120))));
+      (child.matches('[role="article"],article') || (postIndicators(child)>=5 && hasOwnEngagementBar(child) && rect(child)?.height>120))));
     // 2.24.10 : toute barre « Voir qui a réagi » d'une publication (hors commentaires) non couverte par
     // une publication déjà trouvée en crée une : plus petit bloc ancêtre assez large et haut.
     const main=document.querySelector('main,[role="main"]');
@@ -1008,7 +1485,7 @@
    * aussi un indice de réactions ou un libellé explicite. On refuse tous
    * les liens <a href> afin de ne jamais ouvrir un profil ou un permalink.
    */
-  const reactionWords = /(?:réactions?|reactions?|reacciones|personnes? (?:qui |ayant )?ont réagi|people (?:who )?reacted|personas? que (?:han )?reaccionado|ont aimé|likes? on this post|view reactions?|voir les réactions|ver reacciones)/i;
+  const reactionWords = /(?:réactions?|reactions?|reacciones|personnes? (?:qui |ayant )?ont réagi|people (?:who )?reacted|personas? que (?:han )?reaccionado|ont aimé|likes? on this post|view reactions?|voir les réactions|ver reacciones|reazioni|reaktionen|rea[çc][õo]es|реакци|تفاعل)/i;
   const reactionIcons = /(?:j’aime|j'adore|love|like|haha|wow|care|sad|angry|solidaire|triste|grr|reaction|réaction)/i;
   const bareNumber = /^(?:\d{1,3}(?:[\s\u00a0.,]\d{3})+|\d+)(?:[.,]\d+)?\s*[kKmM]?$/;
   function hasReactionIcon(el) {
@@ -1050,7 +1527,12 @@
     return false;
   }
   function isSafeReactionTarget(el,post) {
-    if (!el || !post.contains(el) || isPollPost(post) || isUnsafeTarget(el) || !isActionable(el) || el.closest('a[href],[role="dialog"],[aria-modal="true"]')) return false;
+    if (!el || !post.contains(el) || isUnsafeTarget(el) || !isActionable(el) || el.closest('a[href]')) return false;
+    // Toute fenêtre NON ouverte par nous (trustedPostDialogs) reste interdite,
+    // SAUF pendant notre propre navigation contrôlée (page /photo ou
+    // Statistiques) : on y est arrivés nous-mêmes, volontairement (3.0.1).
+    const foreignDialog=el.closest('[role="dialog"],[aria-modal="true"]');
+    if (foreignDialog && !trustedPostDialogs.has(foreignDialog) && !state.onPageDetour) return false;
     if (isReactionPickerItem(el)) return false;
     // Ici on vérifie uniquement la sûreté de base. Le filtrage du « J’aime »
     // personnel se fait dans calibratedIconCandidates, avec preuve de groupe
@@ -1060,7 +1542,7 @@
     const r=rect(el);
     if (!r || r.width < 8 || r.height < 8 || r.width > 760 || r.height > 110) return false;
     const aria=clean([el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
-    if (/(?:commentaires?|comments?|comentarios?|partages?|shares?|compartid[oa]s?|veces compartido|répondre|reply|responder|publications? similaire|nombre de vues|views?|visualizaciones)/i.test(aria)) return false;
+    if (/(?:commentaires?|comments?|comentarios?|partages?|shares?|compartid[oa]s?|veces compartido|répondre|reply|responder|publications? similaire|nombre de vues|views?|visualizaciones|commenti|kommentare?|coment[áa]rios|комментари|condivisioni|geteilt|partilhas|compartilhamentos|поделились|visualizzazioni|aufrufe|visualiza[çc][õo]es|просмотр)/i.test(aria)) return false;
     return true;
   }
   // L'interface observée a DEUX niveaux : clic sur une des pastilles
@@ -1086,7 +1568,7 @@
     // Exemple : [logo Haha] [logo J’adore] 31 K [20 commentaires].
     return /^(?:[\s\u00a0]*\d[\d\s\u00a0.,]*\s*[kKmM]?\b)/.test(text) ||
       /(?:^|\s)\d[\d\s\u00a0.,]*\s*[kKmM]?(?:\s|$)/.test(text) &&
-      !/(?:ajouter un commentaire|write a comment|commenter|escribe un comentario|comentar)/i.test(text);
+      !/(?:ajouter un commentaire|write a comment|commenter|escribe un comentario|comentar|scrivi un commento|kommentieren|schreibe einen kommentar|escreve um coment[áa]rio|escreva um coment[áa]rio|напишите комментарий|комментировать|اكتب تعليق)/i.test(text);
   }
   function summaryGeometry(icon,post) {
     const ir=rect(icon), pr=rect(post);
@@ -1224,7 +1706,7 @@
   // pas devenir un ouvreur de réactions de la publication.
   function commentSectionTop(post) {
     const walker=document.createTreeWalker(post,NodeFilter.SHOW_TEXT);
-    const clues=/^(?:voir plus de commentaires|voir les commentaires|afficher davantage de commentaires|view more comments|view all comments|voir les .*commentaires|commenter en tant que|write a comment|comment as |ver m[aá]s comentarios|ver comentarios|ver todos los comentarios|comentar como|escribe un comentario)/i;
+    const clues=/^(?:voir plus de commentaires|voir les commentaires|afficher davantage de commentaires|view more comments|view all comments|voir les .*commentaires|commenter en tant que|write a comment|comment as |ver m[aá]s comentarios|ver comentarios|ver todos los comentarios|comentar como|escribe un comentario|visualizza altri commenti|mostra altri commenti|commenta come|scrivi un commento|weitere kommentare|alle kommentare|kommentieren als|schreibe einen kommentar|ver mais coment[áa]rios|comentar como|escreve um coment[áa]rio|показать ещё комментарии|все комментарии|комментировать от имени|напишите комментарий|عرض المزيد من التعليقات|عرض كل التعليقات|التعليق باسم|اكتب تعليق)/i;
     let node, count=0, boundary=Infinity;
     while ((node=walker.nextNode()) && ++count<1600) {
       const label=clean(node.textContent);
@@ -1349,8 +1831,12 @@
   //   <span role="toolbar" aria-label="Voir qui a réagi">
   //     <div role="button" aria-label="Haha : 40 personnes"><img role="presentation"></div> …
   // Aucune position, aucun calibrage. Les barres des COMMENTAIRES (articles imbriqués) sont exclues.
-  const WHO_REACTED_TOOLBAR = /(?:voir qui a réagi|see who reacted|who reacted|qui[eé]n(?:es)? (?:ha(?:n)? )?reaccion)/i;
-  const REACTION_COUNT_BUTTON = /^[^:]{1,40}\s?:\s?\d[\d\s\u00a0.,]*\s*[kKmM]?\s*(?:personnes?|people|person|personas?)\b/i;
+  const WHO_REACTED_TOOLBAR = /(?:voir qui a réagi|see who reacted|who reacted|qui[eé]n(?:es)? (?:ha(?:n)? )?reaccion|chi ha reagito|chi ha aggiunto una reazione|wer (?:hat )?reagiert|wer reagiert hat|wer [^,.]{0,20}reagiert hat|quem reagiu|кто отреагировал|кто поставил|الأشخاص الذين تفاعلوا|من تفاعل)/i;   // 3.0.29 — relevés en direct : IT « Scopri chi ha aggiunto una reazione », DE « Sieh dir an, wer darauf reagiert hat », AR
+  // 3.0.41 — Relevé en direct (arabe) : 1 et 2 s'écrivent en toutes lettres,
+  // sans chiffre : « أعجبني: شخص واحد » (une personne), « أعجبني: شخصان »
+  // (duel, deux personnes). Sans cette forme, aucune pastille n'était reconnue
+  // sur les publications à 1 ou 2 réactions par catégorie.
+  const REACTION_COUNT_BUTTON = /^[^:]{1,40}\s?:\s?(?:\d[\d\s\u00a0.,]*\s*[kKmM]?\s*(?:(?:personnes?|people|person|personas?|persone|personen|pessoas?)\b|человек|чел\.|أشخاص|شخص)|شخص\s+واحد|شخصان|شخصين)/i;
   function semanticOpeners(post) {
     const out=[];
     if (!post) return out;
@@ -1360,14 +1846,33 @@
       if (art && art!==post && !art.contains(post)) continue;            // réactions d'un commentaire
       if (tb.closest('[role="dialog"],[aria-modal="true"],[role="menu"]')) continue;
       for (const b of tb.querySelectorAll('[role="button"]')) {
-        if (REACTION_COUNT_BUTTON.test(b.getAttribute('aria-label')||'')) out.push(b);
+        if (REACTION_COUNT_BUTTON.test(clean(b.getAttribute('aria-label')||''))) out.push(b);
       }
+    }
+    // 3.0 : structure réelle relevée en décembre 2026 dans la VUE DÉTAILLÉE d'une
+    // publication (Facebook a retiré la barre d'outils du fil) :
+    //   <div role="button" aria-label="2 réactions : voir qui a réagi">
+    // Bouton direct, sans barre d'outils englobante ni pictogramme nommé par
+    // réaction. Uniquement reconnu à l'intérieur d'une vue détaillée ouverte
+    // par l'extension elle-même (jamais dans une fenêtre quelconque).
+    for (const b of post.querySelectorAll('[role="button"]')) {
+      if (out.includes(b)) continue;
+      if (!WHO_REACTED_TOOLBAR.test(b.getAttribute('aria-label')||'')) continue;
+      const art=b.closest('[role="article"]');
+      if (art && art!==post && !art.contains(post)) continue;            // réactions d'un commentaire
+      if (b.closest('[role="menu"]')) continue;
+      const dlg=b.closest('[role="dialog"],[aria-modal="true"]');
+      if (dlg && !trustedPostDialogs.has(dlg)) continue;                 // fenêtre non ouverte par nous
+      out.push(b);
     }
     return out;
   }
   function findReactionOpener(post) {
-    if (!post || isPollPost(post)) return null;
-    return semanticOpeners(post)[0] || null;
+    // 3.0.26 — Un sondage a aussi des réactions : il est traité comme toute
+    // publication. Seules les commandes de vote elles-mêmes restent
+    // intouchables (isUnsafeTarget : cases, choix, « Voter », suppression…).
+    if (!post) return null;
+    return semanticOpeners(post).find(b=>!isUnsafeTarget(b)) || null;
   }
   // Calibrage par la position d'un véritable pictogramme affiché.
   // Les rectangles de certains ancêtres Facebook N'ENFERMENT PAS leurs enfants
@@ -1604,6 +2109,7 @@
     if (!failedPosts.has(item.key)) {
       failedPosts.add(item.key);
       state.failures++;
+      recordForRetry(item.pos, item.key, 'failures');
       logDiagnosis('open_failed',item.key,'fenetre_non_ouverte_ou_cible_instable','aucun_clic_supplementaire',{raison:String(reason||'').slice(0,140),...(snapshotPost(item.post)||{})});
     }
     lastFailedReason=reason;
@@ -1626,10 +2132,78 @@
     return matches[0];
   }
   async function stabilizedReactionOpener(original,id) {
-    let post=currentPendingPost(original);
-    if (isPollPost(post)) throw new Error('Sondage ou commandes de vote détectés : publication ignorée sans clic.');
+    // 3.0.7 — Preuve d'un test en direct : mainArticleOnAwayPage() n'était
+    // appelée qu'UNE SEULE FOIS, juste après la stabilisation de l'URL —
+    // bien avant que « Voir qui a réagi » ait eu le temps d'apparaître pour
+    // certaines publications (fil de commentaires long, page plus lente).
+    // Tant qu'aucune barre de réaction n'existe encore nulle part, cette
+    // fonction retombe sur document.body (cf. mainArticleOnAwayPage) — et ce
+    // document.body, une fois choisi, restait réutilisé pendant TOUTE la
+    // boucle d'attente ci-dessous, avec son bug connu (isPollPost() déclenché
+    // à tort par les graphiques d'audience). Sur la page Statistiques, on
+    // recalcule donc la portée à CHAQUE tentative, pour obtenir une portée
+    // propre dès que la barre apparaît réellement.
+    const rescope=()=>state.onPageDetour ? mainArticleOnAwayPage() : currentPendingPost(original);
+    let post=rescope();
     if (!post) throw new Error('La publication a été remplacée par Facebook et ne peut plus être identifiée sans ambiguïté. Aucun clic tenté.');
+    // Pas de vérification isPollPost() ici tant que la portée peut encore être
+    // le repli document.body (barre pas encore rendue) : ses propres graphiques
+    // déclenchaient à tort la détection (cf. 3.0.6). findReactionOpener()
+    // applique déjà cette vérification lui-même, de façon sûre, une fois une
+    // VRAIE portée (ni null ni document.body par défaut) trouvée.
     let opener=findReactionOpener(post);
+    // 3.0.5 — Preuve d'un test en direct chronométré : sur la page
+    // Statistiques, même le simple TEXTE (« 0 Réactions », etc.) peut mettre
+    // plus de 30 secondes à s'afficher selon le réseau (mesuré en direct :
+    // jusqu'à 32 s) — l'URL se stabilise bien avant que React ait fini de
+    // rendre le contenu. Les budgets de 3 s (3.0.4) puis 16 s (3.0.5)
+    // déclaraient donc encore le pictogramme introuvable trop tôt. Budget
+    // porté à ~35 s. Si la publication a réellement 0 réaction, ce bloc
+    // n'apparaîtra jamais : le délai complet sera consommé avant
+    // d'abandonner, ce qui est normal et sans danger (aucun clic n'est
+    // tenté pendant l'attente, et la détection de sondage sur le repli
+    // document.body, le temps que la portée propre apparaisse, n'interrompt
+    // plus la boucle depuis 3.0.7 — voir rescope() ci-dessus).
+    // 3.0.13 — Budget exprimé en TEMPS (inchangé : ~35 s) mais sondé toutes
+    // les 150 ms au lieu de 400 ms : le clic part dès que la barre apparaît.
+    // Surtout, une publication à 0 réaction affiche « 0 Réactions » sur la
+    // page Statistiques et n'aura JAMAIS de barre : on le détecte (deux
+    // lectures concordantes à ≥ 600 ms d'écart) au lieu d'attendre 35 s.
+    let reactionDeadline=Date.now()+35000;
+    let zeroSince=0, lastZeroCheck=0, deadlineTick=Date.now(), zeroContradictionLogged=false;
+    while (!opener && Date.now()<reactionDeadline) {
+      // 3.0.18 — Onglet masqué : Facebook n'affiche plus rien de neuf, le
+      // temps passé en arrière-plan ne compte pas dans le délai d'échec.
+      if (document.hidden) reactionDeadline += Date.now()-deadlineTick;
+      deadlineTick=Date.now();
+      if (!(await checkPause(id))) return null;
+      if (!(await wait(id,150))) return null;
+      post=rescope();
+      if (!post) throw new Error('La publication a été remplacée par Facebook et ne peut plus être identifiée sans ambiguïté. Aucun clic tenté.');
+      opener=findReactionOpener(post);
+      if (!opener && state.onPageDetour && Date.now()-lastZeroCheck>=300) {
+        lastZeroCheck=Date.now();
+        // 3.0.24/3.0.25 — « 0 Réactions » seul ne suffit jamais. Ici, on
+        // exige seulement une lecture STABLE de 2 s (sans barre « Voir qui a
+        // réagi » pendant ce temps) ; la confirmation par le fil est faite
+        // au retour, obligatoirement (voir runPage). Fil CONTRAIRE (un
+        // nombre affiché avant le clic) : jamais de conclusion « 0 » ; on
+        // attend la barre jusqu'au bout du délai, puis anomalie signalée.
+        const hint=pendingPost?.feedHint||'inconnu';
+        // 3.0.40 — « Pas de statistiques disponibles » (« -- Interaktionen »,
+        // relevé en direct sur un Reel partagé) : accepté comme zéro UNIQUEMENT
+        // si le bouton J'aime du fil n'affichait aucun nombre (indice « zero »).
+        const zeroNow = zeroReactionsShown() || (hint==='zero' && insightsWithoutData());
+        if (!zeroNow) zeroSince=0;
+        else if (!zeroSince) zeroSince=Date.now();
+        else if (hint==='positif') {
+          if (!zeroContradictionLogged) {
+            zeroContradictionLogged=true;
+            logDiagnosis('zero_contradictoire',pendingPost?.key,'statistiques_0_mais_fil_positif','attente_sans_clic',{});
+          }
+        } else if (Date.now()-zeroSince>=2000) throw new Error(ZERO_REACTIONS_MESSAGE);
+      }
+    }
     if (!opener) throw new Error('Le pictogramme de réaction n’est plus identifiable sur cette publication. Aucun clic tenté.');
     // Un premier défilement est nécessaire quand le compteur est encore
     // au-dessous du viewport. Après lui, Facebook peut recréer les nodes.
@@ -1638,9 +2212,16 @@
     let previous=null;
     for (let attempt=0;attempt<7;attempt++) {
       if (!(await checkPause(id))) return null;
-      post=currentPendingPost(post);
+      // 3.0.35 — Sur la page Statistiques, la portée est recalculée à chaque
+      // tentative (comme avant le défilement) : la carte du fil encore
+      // présente un instant après la navigation peut disparaître.
+      post=state.onPageDetour ? mainArticleOnAwayPage() : currentPendingPost(post);
+      if (state.onPageDetour && post===document.body) {   // page pas encore prête : attendre, sans clic
+        previous=null;
+        if (!(await wait(id,300))) return null;
+        continue;
+      }
       if (!post) throw new Error('La publication a disparu pendant le défilement. Aucun clic tenté.');
-      if (isPollPost(post)) throw new Error('Sondage ou commandes de vote détectés : publication ignorée sans clic.');
       const candidate=findReactionOpener(post);
       if (!candidate || !candidate.isConnected) {
         previous=null;
@@ -1669,18 +2250,423 @@
     }
     throw new Error('Pictogramme instable ou introuvable après repositionnement : publication laissée à revoir, sans clic.');
   }
+  // 3.0.1 : l'utilisateur confirme qu'il NE FAUT PAS cliquer sur l'horodatage,
+  // mais sur l'image/la vidéo jointe à la publication (hors avatar). Un lien
+  // dont la cible n'est PAS facebook.com (ex. une image de partage externe
+  // menant à un site tiers) n'est jamais suivi : on considère alors qu'il n'y
+  // a pas de média exploitable, et la publication bascule sur la stratégie
+  // « statistiques » (voir findPostStatsOpener).
+  function findPostMediaOpener(post) {
+    const anchors=Array.from(post.querySelectorAll('a[href],[role="link"]'))
+      .filter(a=>isActionable(a) && !a.closest('[role="menu"],[role="dialog"],[aria-modal="true"]'));
+    let best=null, bestArea=0;
+    for (const a of anchors) {
+      if (!a.querySelector('img,video')) continue;
+      // Preuve d'un diagnostic réel : sans ce filtre, le média choisi pouvait
+      // appartenir à un COMMENTAIRE (image jointe à un commentaire) plutôt
+      // qu'à la publication elle-même, menant vers la mauvaise page après
+      // navigation. N'accepter qu'un média directement rattaché à « post ».
+      const art=a.closest('[role="article"]');
+      if (art && art!==post && !art.contains(post)) continue;
+      const href=a.getAttribute('href')||'';
+      if (href) {
+        let host='';
+        try { host=new URL(href,location.origin).hostname; } catch { host=''; }
+        if (!/(?:^|\.)facebook\.com$/i.test(host)) continue;   // jamais suivre un lien externe
+      }
+      const r=rect(a);
+      if (!r || r.width<140 || r.height<140) continue;          // écarte l'avatar et les petites icônes
+      const area=r.width*r.height;
+      if (area>bestArea) { best=a; bestArea=area; }
+    }
+    return best;
+  }
+  // 3.0.1 : repère des « vues » (icône œil), toujours présent en bas à droite
+  // du cadre de la publication, aligné avec J'aime / Commenter / Partager —
+  // y compris sur les publications 100% texte, sans image ni vidéo jointe.
+  // Cliquer dessus navigue vers une AUTRE page Facebook (« Statistiques de la
+  // publication »), où les anciennes émojis de réaction (structure antérieure
+  // à décembre 2026) restent accessibles.
+  const VIEW_STAT = /(?:vues?|views?|vistas?|visualizaciones?|visualizzazioni|aufrufe|visualiza[çc][õo]es)\b|просмотр|مشاهد/i;   // 3.0.28 — \b ne vaut pas pour le cyrillique
+  // 3.0.24 — Seconde preuve, indépendante de la page Statistiques, pour la
+  // conclusion « 0 réaction ». Relevé en direct (fil de la Page, déc. 2026) :
+  // le bouton « Réagir avec J’aime à la publication de … » d'une carte RENDUE
+  // porte le nombre de réactions dans son texte visible (« 9 », « 94 ») et un
+  // texte VIDE quand la publication n'a aucune réaction. Une carte vidée par
+  // Facebook (virtualisation) n'a plus ce bouton du tout : « inconnu ».
+  // Lecture seule, aucun clic.
+  // 3.0.31 — Relevé en direct (Page « The Queen Is Dead Records ») : certaines
+  // Pages n'affichent PAS le nombre de vues sous leurs publications, mais un
+  // bouton « See insights and ads » (sans aria-label) qui mène à la MÊME page
+  // Statistiques (/content/insights/, barre « Voir qui a réagi », total des
+  // réactions). Il sert de second chemin. Anglais vérifié ; autres langues
+  // vérifiées au fil des tests en direct.
+  const INSIGHTS_STAT = /(?:insights?|stat[ií]sti|estad[ií]stic|статистик|الرؤى|إحصاء|نتائج).{0,25}(?:\bads?\b|pub|anunc|inserzion|werbe|anzeig|реклам|إعلان)|(?:werbe|anzeigen).{0,25}insights?/i;
+  const LIKE_BUTTON = /(?:j[’']aime|\blike\b|me gusta|mi piace|gef[äa]llt mir|\bgosto\b|\bcurtir\b|нравится|أعجبني)/i;
+  const NOT_LIKE_BUTTON = /(?:comment|comentar|partag|share|compart|condivid|kommentar|teilen|partilh|коммент|поделит|تعليق|مشاركة)/i;
+  function feedReactionHint(card) {
+    if (!card?.isConnected) return 'inconnu';
+    for (const b of card.querySelectorAll('[role="button"][aria-label]')) {
+      const a=b.getAttribute('aria-label')||'';
+      if (!LIKE_BUTTON.test(a) || NOT_LIKE_BUTTON.test(a)) continue;
+      const art=b.closest('[role="article"]');
+      if (art && art!==card && !art.contains(card)) continue;          // bouton d'un commentaire
+      if (b.closest('[role="dialog"],[aria-modal="true"],[role="menu"]')) continue;
+      const t=clean(b.innerText||'');
+      if (!t) return 'zero';
+      if (/\d/.test(t)) return 'positif';
+      return 'inconnu';
+    }
+    return 'inconnu';
+  }
+  function findPostStatsOpener(post) {
+    // Preuve d'un diagnostic réel : ce bouton a un aria-label VIDE — le
+    // nombre de vues n'existe que dans son TEXTE visible (ex. « 6 560 vues
+    // 6,6 K »). Chercher aussi sur [role="button"]/[role="link"] directs, pas
+    // seulement sur [aria-label]/[title].
+    for (const el of post.querySelectorAll('[role="button"],[role="link"],[aria-label],[title]')) {
+      const label=el.getAttribute('aria-label') || el.getAttribute('title') || '';
+      const own=clean(el.innerText||'');
+      const viaInsights=!label && own.length<=45 && INSIGHTS_STAT.test(own);
+      if (!viaInsights && !VIEW_STAT.test(label) && !(own.length<=40 && VIEW_STAT.test(own))) continue;
+      if (el.closest('[role="menu"],[role="dialog"],[aria-modal="true"]')) continue;
+      const art=el.closest('[role="article"]');
+      if (art && art!==post && !art.contains(post)) continue;   // vues d'un commentaire, pas de la publication
+      const clickable=el.closest('[role="button"],[role="link"],a[href]') || el;
+      if (!isActionable(clickable) || isUnsafeTarget(clickable)) continue;   // 3.0.26 — jamais une option de sondage
+      const r=rect(clickable);
+      // 3.0.37 — Relevé en direct (italien) : « Vedi insight e inserzioni »
+      // mesure 162 px ; la limite de 160 px, réglée sur l'anglais (138 px),
+      // le refusait. Ce libellé court (≤ 45 caractères, sans aria-label)
+      // garde une limite plus large ; le compteur de vues reste à 160 px.
+      if (!r || r.width>(viaInsights?360:160) || r.height>60) continue;   // écarte les gros blocs de texte
+      return clickable;
+    }
+    return null;
+  }
+  // Repère n'ayant PAS permis de trouver l'icône des vues : capture des
+  // éléments cliquables proches du bas de la publication (sans déclencher le
+  // moindre clic), pour corriger la détection à partir d'un diagnostic réel
+  // plutôt qu'en devinant une nouvelle fois à l'aveugle.
+  function snapshotFooterArea(post) {
+    return Array.from(post.querySelectorAll('[role="button"],[role="link"],a[href]'))
+      // Écarter les éléments des commentaires : sans ce filtre, un post très
+      // commenté remplissait toute la capture de boutons de commentaires,
+      // avant même d'atteindre la rangée J'aime/Commenter/Partager/Vues.
+      .filter(el => { const art=el.closest('[role="article"]'); return !art || art===post || art.contains(post); })
+      .map(el => ({el, r: rect(el)}))
+      .filter(x => x.r && x.r.width>0 && x.r.height>0 && x.r.width<500)
+      .sort((a,b)=>b.r.top-a.r.top)
+      .slice(0,20)
+      .map(x => ({
+        tag: x.el.tagName.toLowerCase(), role: x.el.getAttribute('role')||null,
+        aria: clean(x.el.getAttribute('aria-label')||'').slice(0,50),
+        texte: clean(x.el.innerText||'').slice(0,24),
+        w: Math.round(x.r.width), h: Math.round(x.r.height)
+      }));
+  }
+  // 3.0.1 — OUVERTURE D'UNE PUBLICATION, MODÈLE UNIFIÉ.
+  // Preuve directe (capture d'écran utilisateur) : cliquer l'image/vidéo
+  // d'une publication NAVIGUE vers facebook.com/photo?fbid=…  — ce n'est PAS
+  // une fenêtre [role="dialog"] par-dessus le fil, contrairement à l'ancienne
+  // hypothèse de la 3.0.0. L'icône des vues navigue de la même façon vers
+  // « Statistiques de la publication ». Les DEUX stratégies sont donc une
+  // seule et même mécanique : clic → navigation → même page Facebook
+  // (émojis de réaction, structure antérieure à décembre 2026, toujours
+  // reconnue par semanticOpeners/findReactionOpener) → retour en arrière.
+  async function openPostAway(feedPost,stable,id,finder,label,notFoundMessage) {
+    // 3.0.9 — Preuve en direct : une publication (partage de lien d'actualité)
+    // était SYSTÉMATIQUEMENT ignorée (« Icône des vues introuvable », relevé de
+    // bas de page totalement VIDE — aucun bouton J'aime/Commenter/Partager non
+    // plus). La carte d'origine (feedPost) restait pourtant « isConnected » tout
+    // du long : Facebook peut virtualiser une carte éloignée (vider son contenu)
+    // SANS la détacher du DOM. isConnected ne suffit donc pas à savoir si la
+    // carte est exploitable. On préfère une résolution fraîche par clé stable
+    // (collectPosts ne renvoie que des publications réellement affichées),
+    // avec feedPost seulement en repli si aucune correspondance stable n'existe.
+    const resolveCard=()=>{
+      if (stable) {
+        const matches=collectPosts().filter(x=>extractPostKey(x)===stable);
+        if (matches.length===1) return matches[0];
+      }
+      return feedPost?.isConnected ? feedPost : null;
+    };
+    let card=resolveCard();
+    if (!card) throw new Error('La publication a disparu avant l’ouverture. Aucun clic tenté.');
+    // Chercher l'ouvreur APRÈS avoir positionné la carte : une publication
+    // partiellement hors écran a son icône/média hors viewport, donc
+    // introuvable tant qu'elle n'a pas été recentrée.
+    card.scrollIntoView({block:'center',inline:'nearest'});
+    if (!(await wait(id,280))) return null;
+    if (!(await checkPause(id))) return null;
+    let opener=finder(card);
+    // 3.0.8 — Preuve d'un test en direct : certaines publications affichaient
+    // « Icône des vues introuvable » alors que le bouton existait bel et bien
+    // (ex. un clic direct sur l'élément trouvé manuellement l'a confirmé,
+    // avec un texte « 6 905 vues »). Le vrai problème n'était pas un
+    // sélecteur manquant mais la PATIENCE : pour une publication qui vient
+    // juste d'être défilée dans le viewport (en particulier plus bas dans le
+    // fil, jamais encore rendue), Facebook peut prendre plusieurs secondes à
+    // afficher le compteur de vues — le budget de ~1,7 s (3.0.5) était bien
+    // trop court. On l'aligne sur la même patience que la page Statistiques
+    // (jusqu'à ~14 s), avec un nouveau recentrage périodique.
+    // 3.0.13 — Même budget (~14 s) mais sondage toutes les 150 ms au lieu de
+    // 350 ms ; recentrage toujours environ toutes les 1,4 s.
+    let viewsDeadline=Date.now()+14000;
+    let lastRecentre=0, viewsTick=Date.now();
+    while (!opener && Date.now()<viewsDeadline) {
+      if (document.hidden) viewsDeadline += Date.now()-viewsTick;   // 3.0.18 — voir stabilizedReactionOpener
+      viewsTick=Date.now();
+      if (!(await checkPause(id))) return null;
+      if (Date.now()-lastRecentre>=1400) {
+        lastRecentre=Date.now();
+        // 3.0.9 — Reprendre une carte fraîche à chaque recentrage (pas
+        // seulement repositionner la même carte, potentiellement virtualisée
+        // et vidée entre-temps par Facebook sans être détachée du DOM).
+        const fresh=resolveCard();
+        if (fresh) card=fresh;
+        card.scrollIntoView({block:'center',inline:'nearest'});
+      }
+      if (!(await wait(id,150))) return null;
+      opener=finder(card);
+    }
+    if (!opener) throw new Error(notFoundMessage);
+    const startHref=location.href;
+    update('running',`${state.current} : ${label}…`);
+    state.onPageDetour=true; state.detourAt=Date.now();
+    state.detourBackSent=false;
+    state.detourReturnHref=startHref;
+    // 3.0.6 — Le retour en arrière (history.back()) replace Facebook en
+    // haut du fil : sans ceci, chaque publication traitée forçait un
+    // re-défilement complet depuis le sommet pour retrouver sa place.
+    state.detourScrollY=scrollY;
+    state.lastFeedHint=feedReactionHint(card);   // 3.0.24 — lu juste avant le clic, carte rendue
+    if (isUnsafeTarget(opener)) { state.onPageDetour=false; throw new Error('Cible refusée : commande de vote ou de modification. Aucun clic tenté.'); }
+    if (typeof opener.click==='function') opener.click();
+    else opener.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));
+    let changed=false;
+    for (let n=0;n<40;n++) {   // ~6,4 s
+      if (!(await wait(id,160))) { state.onPageDetour=location.href!==startHref; return null; }
+      if (location.href!==startHref) { changed=true; break; }
+    }
+    if (!changed) {
+      state.onPageDetour=false;
+      throw new Error('Aucune navigation détectée après le clic. Aucun autre clic tenté.');
+    }
+    // Stabilisation : exiger la même URL sur deux lectures consécutives
+    // (Facebook peut réécrire l'URL plusieurs fois pendant le chargement).
+    let previous=null, settled=false;
+    for (let n=0;n<40;n++) {
+      if (!(await wait(id,160))) return null;   // navigation faite : onPageDetour reste vrai pour revenir au fil
+      const now=location.href;
+      if (now===previous) { settled=true; break; }
+      previous=now;
+    }
+    if (!settled) {
+      state.onPageDetour=false;
+      throw new Error('La page ouverte ne s’est pas stabilisée après le clic. Aucun autre clic tenté.');
+    }
+    return mainArticleOnAwayPage();
+  }
+  // 3.0.4 — Preuve d'un test en direct (DOM réel, décembre 2026) : sur la
+  // page Statistiques, SEULS les commentaires sont enveloppés dans
+  // [role="article"] (aria-label traduit, non reconnaissable de façon
+  // fiable par mot-clé : « commentaire » peut apparaître n'importe où dans
+  // le libellé, pas seulement au début). La publication elle-même n'a,
+  // elle, AUCUN rôle "article" distinct sur cette page, et son bloc n'est
+  // PAS toujours contenu dans un [role="main"] (la page affiche deux
+  // régions [role="main"] dupliquées pour l'accessibilité qui, elles,
+  // n'englobent pas forcément le bloc publication+commentaires).
+  //
+  // 3.0.6 — Preuve d'un test en direct supplémentaire : passer TOUT le
+  // document (3.0.4/3.0.5) casse isPollPost(), appelé juste après sur cette
+  // même portée. La page Statistiques affiche aussi des graphiques
+  // d'audience (role="progressbar", une dizaine de pourcentages) qui
+  // déclenchent à tort la détection de sondage — isPollPost(document.body)
+  // renvoyait TOUJOURS true sur cette page, donc findReactionOpener()
+  // refusait systématiquement de chercher, même quand « Voir qui a réagi »
+  // était bel et bien présent et visible (confirmé : l'utilisateur voyait
+  // la page Statistiques s'afficher longuement sans jamais cliquer).
+  // On localise donc d'abord la barre role="toolbar" de la publication
+  // elle-même (jamais celle, sans toolbar, d'un commentaire — voir
+  // semanticOpeners), PUIS on ne remonte que jusqu'au premier ancêtre qui
+  // ne contient plus aucun graphique : ce conteneur sert de « publication »
+  // pour le reste du code (isPollPost compris), au lieu de tout le document.
+  // 3.0.13 — Compteur « 0 Réactions » de la page Statistiques (texte court,
+  // hors commentaires, hors fenêtres). Lecture seule, aucun clic.
+  const ZERO_REACTIONS = /^0\s*(?:r[ée]actions?|reactions?|reacciones?|reazioni|reaktionen|rea[çc][õo]es|реакци[йяи])$/i;
+  const ZERO_REACTIONS_MESSAGE = 'Aucune réaction sur cette publication (« 0 réaction » affiché) : rien à inviter.';
+  // Parcours des seuls nœuds texte (bien moins coûteux qu'un querySelectorAll
+  // sur toute la page). Preuve en direct (page Statistiques réelle) : le
+  // nombre et le libellé « Réaction » sont dans deux branches séparées qui ne
+  // se rejoignent qu'au 4e ancêtre (textContent « 1Réaction ») — on remonte
+  // donc jusqu'à 8 niveaux, tant que le texte reste court (≤ 24 caractères).
+  function zeroReactionsShown() {
+    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    for (let node=walker.nextNode(); node; node=walker.nextNode()) {
+      const data=node.data.trim();
+      if (!data || data.length>24 || !(clean(data)[0]==='0' || /^r[ée]act|^reacc|^reaz|^reakt|^rea[çc]|^реакц/i.test(data))) continue;
+      for (let el=node.parentElement, d=0; el && d<8; el=el.parentElement, d++) {
+        const text=clean(el.textContent||'');
+        if (text.length>24) break;
+        if (!ZERO_REACTIONS.test(text)) continue;
+        if (el.closest('[role="article"],[role="dialog"],[role="menu"],[aria-modal="true"]')) break;
+        const r=rect(el);
+        if (r && r.width>0 && r.height>0) return true;
+      }
+    }
+    return facebookInteractionsZero();
+  }
+  // 3.0.39 — Relevé en direct (The Unplugged Brains, Reel publié aussi sur
+  // Instagram) : la page « Insight sui post con cross-posting » n'a NI barre
+  // « qui a réagi » NI total « Reazioni ». Les « 5 Likes » cumulent Facebook
+  // et Instagram ; la page précise « Interazioni su Facebook » → « 0 » (les
+  // 10 interactions viennent d'Instagram, impossibles à inviter). Zéro
+  // interaction sur Facebook implique zéro réaction Facebook : rien à inviter.
+  // Seule la page Statistiques est lue (jamais le fil), libellé court exigé.
+  function facebookInteractionsZero() {
+    if (!/^\/content\/insights\b/.test(location.pathname)) return false;
+    const lines=(document.querySelector('[role="main"]')?.innerText || '').split('\n').map(clean).filter(Boolean);
+    for (let i=0;i<lines.length-1;i++) {
+      const l=lines[i];
+      if (l.length>60 || !/facebook/i.test(l) || !/interac|interaz|interakt|взаимодейств|تفاعل/i.test(l)) continue;
+      if (lines[i+1]==='0') return true;
+    }
+    return false;
+  }
+  // 3.0.40 — Relevé en direct (Radionysos, allemand) : Reel partagé, 0 vue,
+  // page Statistiques « Keine Insights verfügbar » avec « -- Interaktionen »
+  // (aucune donnée, ni total de réactions ni barre « qui a réagi »). Repère
+  // indépendant de la langue : un compteur d'interactions remplacé par « -- ».
+  function insightsWithoutData() {
+    if (!/^\/content\/insights\b/.test(location.pathname)) return false;
+    const lines=(document.querySelector('[role="main"]')?.innerText || '').split('\n').map(clean).filter(Boolean);
+    return lines.some(l => l.length<=40 && /^-{2}\s*\S/.test(l) && /interac|interaz|interakt|взаимодейств|تفاعل/i.test(l));
+  }
+  // 3.0.15 — Total « NRéaction(s) » affiché sur la page Statistiques (même
+  // structure que zeroReactionsShown, vérifiée en direct : « 132Réactions »).
+  // Affichage seulement ; null si absent ou abrégé (« 1,2 K »).
+  function statsPageReactionTotal() {
+    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    for (let node=walker.nextNode(); node; node=walker.nextNode()) {
+      const data=node.data.trim();
+      if (!data || data.length>24 || !/^r[ée]act|^reacc|^reaz|^reakt|^rea[çc]|^реакц/i.test(data)) continue;
+      for (let el=node.parentElement, d=0; el && d<8; el=el.parentElement, d++) {
+        const text=clean(el.textContent||'');
+        if (text.length>24) break;
+        const m=/^(\d[\d\s\u00a0\u202f.]*)\s*(?:r[ée]actions?|reactions?|reacciones?|reazion[ei]|reaktion(?:en)?|rea[çc][ãa]o|rea[çc][õo]es|реакци[йяи])$/i.exec(text);
+        if (!m) continue;
+        if (el.closest('[role="article"],[role="dialog"],[role="menu"],[aria-modal="true"]')) break;
+        const n=parseInt(m[1].replace(/\D/g,''),10);
+        return Number.isFinite(n) ? n : null;
+      }
+    }
+    return null;
+  }
+  function mainArticleOnAwayPage() {
+    // 3.0.35 — Relevé en direct (The Queen Is Dead Records, fil à l'ancien
+    // affichage) : juste après l'arrivée sur les Statistiques, les cartes du
+    // fil — qui portent ELLES AUSSI une barre « See who reacted to this » —
+    // restent un instant dans la page. La première barre trouvée était celle
+    // d'une carte du fil, retirée aussitôt : « La publication a disparu
+    // pendant le défilement », 3 publications de suite, pause. On préfère
+    // désormais la barre voisine des graphiques des Statistiques
+    // ([role="progressbar"]), qui appartient à la publication examinée.
+    // Mesure en direct : l'aperçu (colonne de gauche, [role="navigation"]) est
+    // à 32 niveaux de l'ancêtre commun avec les graphiques. Tant que les
+    // graphiques ne sont pas affichés, la page n'est pas prête : aucune barre
+    // n'est retenue (attente sans clic), car celles présentes à ce moment
+    // peuvent être celles des cartes du fil en cours de retrait.
+    const nearStats=tb=>{ for (let c=tb.parentElement,i=0; c && c!==document.body && i<45; c=c.parentElement,i++) if (c.querySelector('[role="progressbar"]')) return true; return false; };
+    const bars=Array.from(document.querySelectorAll('[role="toolbar"]')).filter(tb=>WHO_REACTED_TOOLBAR.test(tb.getAttribute('aria-label')||''));
+    const onStats=/^\/content\/insights\b/.test(location.pathname);
+    const statsReady=!!document.querySelector('[role="progressbar"]');
+    // Garde-fou : une page Statistiques sans graphique ne bloque pas plus de 8 s.
+    if (onStats && !statsReady && Date.now()-(state.detourAt||0)<8000) return document.body;
+    const feedCard=pendingPost?.feedPost;
+    const anchor=bars.find(nearStats) || bars.find(tb=>!(feedCard && feedCard.contains(tb)) && !tb.closest('[role="feed"]')) || null;
+    if (!anchor) return document.body;          // rien trouvé : aucun opener de toute façon
+    // 3.0.34 — Relevé en direct (The Queen Is Dead Records) : sur cette Page,
+    // l'aperçu de la publication dans les Statistiques est lui-même un
+    // [role="article"] (729 px) qui porte la barre « See who reacted to this ».
+    // La portée remontait au-delà de cet article : semanticOpeners prenait
+    // alors la barre pour celle d'un commentaire et la refusait (« pictogramme
+    // plus identifiable », aucun clic). La portée est désormais l'article le
+    // plus extérieur qui contient la barre (les commentaires sont des
+    // articles imbriqués DANS celui-ci, jamais l'inverse).
+    let outer=null;
+    for (let a=anchor.closest('[role="article"]'); a; a=a.parentElement?.closest('[role="article"]') || null) outer=a;
+    if (outer) return outer;
+    let clean=anchor, cur=anchor.parentElement;
+    for (let i=0; i<24 && cur && cur!==document.body; i++) {
+      if (cur.querySelector('[role="progressbar"]')) break;   // graphique d'audience : s'arrêter avant
+      clean=cur;
+      cur=cur.parentElement;
+    }
+    return clean;
+  }
+  // 3.0.33 — Relevé en direct (The Queen Is Dead Records) : après le retour,
+  // Facebook réécrit l'adresse de la Page sans la barre finale
+  // (« …/TheQueenIsDeadRecords » au lieu de « …/TheQueenIsDeadRecords/ »).
+  // La comparaison stricte ne reconnaissait pas le fil : pause de sécurité
+  // « Retour au fil impossible à confirmer ». On compare désormais la Page
+  // (origine + chemin sans barre finale), jamais une page Statistiques.
+  function sameFeedPage(a,b) {
+    if (a===b) return true;
+    try {
+      const x=new URL(a), y=new URL(b);
+      if (/^\/content\/insights\b/.test(x.pathname)) return false;
+      const norm=u=>u.origin+u.pathname.replace(/\/+$/,'').toLowerCase();
+      return norm(x)===norm(y);
+    } catch { return false; }
+  }
+  async function closePostAway(id, fast=false) {
+    if (!state.onPageDetour) return true;
+    const target=state.detourReturnHref;
+    const targetScrollY=state.detourScrollY;
+    update('running',`${state.current} : retour au fil…`);
+    // 3.0.13 — Un retour interrompu (ex. « Suivant » pendant le retour) puis
+    // relancé ne doit JAMAIS reculer une seconde fois dans l'historique : on
+    // quitterait la Page elle-même.
+    if (!sameFeedPage(location.href,target) && !state.detourBackSent) { state.detourBackSent=true; history.back(); }
+    // 3.0.9 — Abandon manuel (bouton Suivant) : l'utilisateur veut un retour
+    // rapide pour tester le passage de publication en publication, sans
+    // attendre la restauration précise du défilement (le parcours défilera
+    // de toute façon pour retrouver la publication suivante).
+    for (let n=0;n<40;n++) {   // ~6,4 s
+      if (!(await wait(id,160))) return false;
+      if (sameFeedPage(location.href,target)) {
+        state.onPageDetour=false; state.detourReturnHref=null; state.detourScrollY=null;
+        // 3.0.6 — Facebook replace la page en haut du fil après un retour
+        // en arrière ; on force le défilement à la position d'origine pour
+        // éviter de tout re-parcourir depuis le sommet à chaque publication.
+        if (!fast && typeof targetScrollY==='number') {
+          for (let s=0;s<10;s++) {
+            window.scrollTo(0,targetScrollY);
+            if (!(await wait(id,180))) return false;
+            if (Math.abs(scrollY-targetScrollY)<40) break;
+          }
+        } else if (fast && typeof targetScrollY==='number') {
+          window.scrollTo(0,targetScrollY);   // un seul essai, sans attendre de confirmation
+        }
+        return true;
+      }
+    }
+    state.onPageDetour=false; state.detourReturnHref=null; state.detourScrollY=null;
+    throw new Error('Retour au fil impossible à confirmer après la publication. Vérifie l’onglet, puis clique sur Reprendre.');
+  }
   async function openReactions(post,id) {
     if (reactionDialog()) {
       if (pendingPost) pendingPost.awaitingReaction=false;
       return true;
     }
-    let existing=visibleModals();
+    let existing=foreignModals();
     // Après fermeture manuelle, React peut conserver la modale un instant.
     // Observer brièvement sa disparition avant de déclarer une fenêtre étrangère.
     if (existing.length && !reactionDialog()) {
       for (let settle=0;settle<7;settle++) {
         if (!(await wait(id,160))) return false;
-        existing=visibleModals();
+        existing=foreignModals();
         if (!existing.length || reactionDialog()) break;
       }
       if (reactionDialog()) return true;
@@ -1688,13 +2674,15 @@
     // Sur « Reprendre », une fenêtre en chargement peut être encore ouverte.
     // Attendre sa résolution, SANS réactiver le compteur et SANS cliquer dans
     // la fenêtre. Avant le premier clic, une fenêtre déjà présente est refusée.
+    // (Notre vue détaillée de publication, déjà ouverte à ce stade, n'est pas
+    // une fenêtre étrangère : voir foreignModals().)
     if (existing.length) {
       if (!pendingPost?.awaitingReaction) {
         throw new Error('Une fenêtre Facebook étrangère ou en chargement est déjà ouverte. Ferme-la avant de reprendre.');
       }
       return awaitReactionsAfterClick(id,new Set());
     }
-    const oldModals=new Set(existing);
+    const oldModals=new Set(visibleModals());
     const stabilized=await stabilizedReactionOpener(post,id);
     if (!stabilized) return false;
     const {opener}=stabilized;
@@ -1704,7 +2692,7 @@
     const current=stabilized.post;
     const r=rect(opener);
     const hit=r && document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
-    if (!r || isPollPost(current) || !isSafeReactionTarget(opener,current) ||
+    if (!r || !isSafeReactionTarget(opener,current) ||
         isUnsafeTarget(hit) || findReactionOpener(current)!==opener) {
       throw new Error('Cible refusée : zone de réaction non sûre ou modifiée. Aucun clic tenté.');
     }
@@ -1728,7 +2716,7 @@
     if (!root && lastReactionDialog && trustedReactionDialogs.has(lastReactionDialog) &&
         visibleModalShell(lastReactionDialog)) root=lastReactionDialog;
     if (!root) {
-      if (visibleModals().length) {
+      if (foreignModals().length) {
         throw new Error('La fenêtre Facebook est encore visible, mais son contenu a changé. Aucun nouveau clic : ferme-la ou reprends après chargement.');
       }
       lastReactionDialog=null;
@@ -1750,7 +2738,7 @@
           if (lastReactionDialog===root) lastReactionDialog=null;
           // Une autre modale peut apparaître en fin d'animation : ne pas
           // commencer la publication suivante si elle masque la Page.
-          if (visibleModals().length) throw new Error('La fenêtre de réactions a disparu, mais une autre fenêtre Facebook est visible.');
+          if (foreignModals().length) throw new Error('La fenêtre de réactions a disparu, mais une autre fenêtre Facebook est visible.');
           return true;
         }
       }
@@ -1760,6 +2748,10 @@
     throw new Error('La liste de réactions est toujours visible après deux tentatives de fermeture. Aucun autre clic.');
   }
   function ensureSamePage() {
+    // 3.0.1 : la page /photo ou Statistiques est une AUTRE page Facebook,
+    // ouverte et refermée par nous-mêmes (voir openPostAway/closePostAway).
+    // Ce n'est pas un changement de Page par l'utilisateur : ne pas interrompre.
+    if (state.onPageDetour) return;
     if (pageKeyFromLocation() !== state.pageKey) throw new Error('La Page Facebook a changé. Reviens à la Page de départ pour reprendre.');
   }
   // V2.5 : ne JAMAIS changer d'URL pour chercher les publications.
@@ -1792,7 +2784,7 @@
     return Math.abs(el.scrollTop-before) >= 2;
   }
   async function seekReactionRow(post,stable,id) {
-    if (!post?.isConnected || isPollPost(post)) return null;
+    if (!post?.isConnected) return null;
     const original=rect(post);
     if (!original) return null;
     update('running',`${state.current} : recherche de la rangée de réactions en bas de publication…`);
@@ -1808,7 +2800,7 @@
       const matches=collectPosts().filter(x=>extractPostKey(x)===stable);
       candidate=matches.length===1 ? matches[0] : null;
     }
-    if (!candidate || isPollPost(candidate)) return null;
+    if (!candidate) return null;
     return findReactionOpener(candidate) ? candidate : null;
   }
 
@@ -1837,11 +2829,11 @@
       // situées AU-DESSUS du point sélectionné dans le viewport courant.
       for (const post of posts) {
         const r=rect(post);
-        if (r && r.bottom < anchor.y-20) seenPosts.add(postHandle(post));
+        if (r && r.bottom < anchor.y-20) { seenPosts.add(postHandle(post)); rememberPost(post); }
       }
       return;
     }
-    for (const post of posts.slice(0,index)) seenPosts.add(postHandle(post));
+    for (const post of posts.slice(0,index)) { seenPosts.add(postHandle(post)); rememberPost(post); }
   }
 
   async function runPage(id) {
@@ -1870,7 +2862,23 @@
       update('running',(hadAnchor ? 'Départ à la publication calibrée, puis parcours vers les publications suivantes.' : 'Détection automatique des réactions : parcours des publications de la Page.') + ' Chaque nouvelle session recontrôle les publications, indépendamment de l’historique.');
     }
     let idle = 0, visited = 0, missesSinceOpen = 0, scrollsSinceOpen = 0, bootstrapThisRun = 0, consecutiveNoDialog = 0;
-    while (await checkPause(id)) {
+    // 3.0.22 — Positions du fil déjà mises en file (contrôle des trous).
+    const queuedPositions = new Set(); let maxQueuedPos = 0;
+    while (true) {
+      if (!(await checkPause(id))) {
+        // 3.0.8 — « Suivant » cliqué sans publication en cours à abandonner
+        // (ex. pendant un défilement) : rien à faire, on consomme juste le
+        // drapeau sans interrompre le parcours. Si une publication était en
+        // cours, elle est abandonnée proprement ici (filet de sécurité ;
+        // les points de contrôle internes ci-dessous la rattrapent en général
+        // avant d'arriver jusqu'ici).
+        if (state.skipRequested) {
+          if (pendingPost) await abandonCurrentPostForSkip(id);
+          else state.skipRequested = false;
+          continue;
+        }
+        return;
+      }
       ensureSamePage();
       if (blockedByFacebook(null)) throw new Error('Restriction Facebook détectée. Vérifie l’interface avant de reprendre.');
       if (state.limit > 0 && state.attempts >= state.limit) {
@@ -1882,17 +2890,20 @@
       if (pendingPost) {
         const item=pendingPost;
         if (item.rejectAfterForeignDialog) {
-          if (visibleModals().length) throw new Error('Ferme d’abord la fenêtre Facebook inattendue (Annuler), puis reprends : cette publication sera ignorée.');
+          if (foreignModals().length) throw new Error('Ferme d’abord la fenêtre Facebook inattendue (Annuler), puis reprends : cette publication sera ignorée.');
           deferPostWithoutDialog('Fenêtre étrangère détectée : cible interdite pour cette session.');
           continue;
         }
-        if (isPollPost(currentPendingPost(item.post))) {
-          state.pollsSkipped++; state.securitySkipped++;
-          logDiagnosis('security_skip',item.key,'sondage_detecte','aucun_clic');
-          pendingPost=null;
-          update('running',`${state.current} : sondage ignoré par sécurité (${state.pollsSkipped}).`);
-          continue;
-        }
+        // 3.0.17 — Preuve par le rapport du 10/12 : sur la page Statistiques,
+        // item.post pouvait être document.body (barre de réaction pas encore
+        // rendue à l'arrivée). Au tour suivant (relance de la liste, ou
+        // Pause → Reprendre), isPollPost(document.body) voyait les graphiques
+        // d'audience (« 96,0 % », barres de progression) et déclarait un
+        // sondage : publication abandonnée SANS retour au fil, puis faux
+        // « Parcours terminé » sur la page Statistiques. Sur cette page, la
+        // portée est recalculée, et la page entière n'est jamais examinée
+        // (findReactionOpener applique lui-même ce contrôle sur la vraie portée).
+        // 3.0.26 — Plus aucun saut de sondage : ses réactions sont traitées.
         if (item.phase !== 'closing') {
           const loadedDialog = reactionDialog();
           if (loadedDialog && item.awaitingReaction) {
@@ -1900,28 +2911,159 @@
             if (!item.countedOpen) { state.opens++; item.countedOpen=true; }
           }
           if (!loadedDialog) {
+            // 3.0.4 — Preuve d'un test en direct (DOM réel, décembre 2026) :
+            // ouvrir le MÉDIA d'une publication mène bien vers facebook.com/photo,
+            // mais cette page ne contient JAMAIS le bouton « Voir qui a réagi »
+            // (recherche exhaustive, même après plusieurs secondes d'attente,
+            // zéro correspondance, zéro [role="toolbar"]). La stratégie « media »
+            // est donc une impasse structurelle, pas un simple bug de sélecteur.
+            // Seule la page « Statistiques de la publication » (atteinte en
+            // cliquant l'icône des vues) contient encore la structure d'origine :
+            //   <span role="toolbar" aria-label="Voir qui a réagi">
+            //     <div role="button" aria-label="J'aime : 7 personnes">…
+            // Donc TOUTES les publications (média ou texte) utilisent désormais
+            // la stratégie « stats ». Le choix n'est fait qu'une fois par
+            // publication et ne change plus ensuite (y compris après reprise).
+            if (item.strategy === undefined) {
+              item.strategy = 'stats';
+            }
+            if (state.onPageDetour && !item.post?.isConnected) {
+              // 3.0.17 — Déjà sur la page Statistiques (relance de la liste,
+              // reprise) : on recalcule la portée sur place, jamais un nouveau
+              // clic depuis une carte du fil (qui écraserait le chemin de retour).
+              item.post = mainArticleOnAwayPage();
+            }
+            if (!state.onPageDetour && item.strategy !== 'direct') {
+              try {
+                const region = item.strategy === 'media'
+                  ? await openPostAway(item.feedPost,item.stable,id,findPostMediaOpener,
+                      'ouverture de la publication','Image/vidéo de la publication introuvable. Aucun clic tenté.')
+                  : await openPostAway(item.feedPost,item.stable,id,findPostStatsOpener,
+                      'ouverture des statistiques de la publication','Icône des vues introuvable. Aucun clic tenté.');
+                if (!region) {
+                  if (state.skipRequested) { await abandonCurrentPostForSkip(id); continue; }
+                  return;
+                }
+                item.post=region;
+                item.feedHint=state.lastFeedHint||'inconnu';
+                try { item.statsReactionTotal=statsPageReactionTotal(); } catch { /* affichage seulement */ }
+              } catch(error) {
+                // 3.0.36 — Secours UNIQUEMENT quand aucun accès aux Statistiques
+                // n'existe. Relevé en direct (The Queen Is Dead Records, n° 10) :
+                // Reel partagé, « More information about unavailable insights »,
+                // ni compteur de vues ni « See insights and ads », mais la barre
+                // « See who reacted to this » est dans la carte du fil. Ses
+                // réactions sont alors ouvertes depuis le fil (jamais la barre
+                // d'un commentaire : mêmes contrôles que partout ailleurs).
+                let direct=null;
+                if (item.strategy==='stats' && /Icône des vues introuvable/.test(String(error.message||'')) && item.feedPost?.isConnected && !state.onPageDetour) {
+                  try { direct=findReactionOpener(item.feedPost); } catch { direct=null; }
+                }
+                if (direct) {
+                  item.strategy='direct';
+                  item.post=item.feedPost;
+                  logDiagnosis('direct_open', item.key, 'statistiques_indisponibles_barre_dans_le_fil', 'secours_depuis_le_fil', {position:item.pos ?? null});
+                } else {
+                state.inaccessible++;
+                recordForRetry(item.pos, item.key, 'inaccessible');
+                let extra={raison:String(error.message||'').slice(0,160)};
+                if (item.strategy==='stats' && item.post?.isConnected) {
+                  try { extra.bas_de_publication=snapshotFooterArea(item.post); } catch { /* diagnostic facultatif */ }
+                }
+                logDiagnosis('open_failed',item.key,item.strategy==='media'?'vue_detaillee_introuvable':'statistiques_introuvables',
+                  'aucun_clic',extra);
+                pendingPost=null;
+                update('running',`${state.current} : ouverture impossible. Publication mise de côté (${state.inaccessible}).`);
+                continue;
+                }
+              }
+            }
             if (!item.post.isConnected) throw new Error('Publication interrompue introuvable. Arrête et relance une session.');
             update('running',`${state.current} : reprise de l’ouverture des réactions…`);
             try {
-              if (!(await openReactions(item.post,id))) return;
+              if (!(await openReactions(item.post,id))) {
+                if (state.skipRequested) { await abandonCurrentPostForSkip(id); continue; }
+                return;
+              }
             } catch(error) {
+              // 3.0.13 — 0 réaction affichée sur la page Statistiques : rien à
+              // inviter. Publication achevée normalement (pas un échec, ne compte
+              // pas dans les trois échecs consécutifs qui déclenchent la pause).
+              if (error.message===ZERO_REACTIONS_MESSAGE && foreignModals().length===0) {
+                if (!(await closePostAway(id))) {
+                  if (state.skipRequested) { await abandonCurrentPostForSkip(id); continue; }
+                  return;
+                }
+                // 3.0.25 — Contre-vérification OBLIGATOIRE sur le fil, à chaque
+                // publication « 0 » : la carte est recentrée (re-rendue par
+                // Facebook) et son bouton J’aime relu, jusqu'à ~5 s.
+                // « 0 réaction » n'est retenu que si deux sources indépendantes
+                // concordent (Statistiques « 0 » stable 2 s + bouton J’aime du
+                // fil vide, avant le clic OU au retour) et qu'AUCUNE lecture ne
+                // montre de nombre. Sinon : anomalie signalée, jamais un saut
+                // silencieux.
+                let after='inconnu', lastRecentre=0;
+                const zeroDeadline=Date.now()+5000;
+                while (item.stable && Date.now()<zeroDeadline) {
+                  const back=collectPosts().filter(x=>extractPostKey(x)===item.stable);
+                  if (back.length===1) {
+                    after=feedReactionHint(back[0]);
+                    if (after!=='inconnu') break;
+                    if (Date.now()-lastRecentre>=1000) { lastRecentre=Date.now(); back[0].scrollIntoView({block:'center',inline:'nearest'}); }
+                  }
+                  if (!(await wait(id,150))) return;
+                }
+                const before=item.feedHint||'inconnu';
+                if (before==='positif' || after==='positif' || (before!=='zero' && after!=='zero')) {
+                  const dementi=before==='positif' || after==='positif';
+                  logDiagnosis(dementi?'zero_dementi':'zero_non_confirme',item.key,
+                    dementi?'fil_affiche_des_reactions':'fil_illisible','aucun_clic',{fil_avant:before,fil_apres:after});
+                  deferPostWithoutDialog(dementi
+                    ? 'Statistiques affichait 0 réaction mais le fil en affiche : publication NON traitée, signalée.'
+                    : 'Statistiques affichait 0 réaction mais le fil n’a pas pu le confirmer : publication NON traitée, signalée.');
+                  continue;
+                }
+                logDiagnosis('no_reactions',item.key,'zero_reaction_affiche','aucun_clic',{fil_avant:item.feedHint||'inconnu',fil_apres:after});
+                state.posts++; state.zeroReactions++;
+                consecutiveNoDialog=0;
+                if (item.stable) await markCompleted(item.stable);
+                pendingPost=null;
+                update('running',`${state.current} : aucune réaction (0 J’aime), rien à inviter · ${state.zeroReactions} sans réaction sur ${state.posts} publication(s) vérifiée(s).`);
+                continue;
+              }
               // Aucun dialogue: ce lien n'est pas exploitable. Reprendre sans
-              // re-cliquer dessus. Si une fenêtre quelconque existe, on PAUSE.
-              if (visibleModals().length===0 && (
+              // re-cliquer dessus. Si une fenêtre étrangère quelconque existe, on PAUSE.
+              if (foreignModals().length===0 && (
                   /^Aucune fenêtre de réactions après (?:\d+ ms|30 s)\./.test(error.message) ||
                   /^(?:Pictogramme instable|Le pictogramme de réaction n’est plus identifiable|La publication a été remplacée|La publication a disparu)/.test(error.message))) {
+                if (!(await closePostAway(id))) {
+                  if (state.skipRequested) { await abandonCurrentPostForSkip(id); continue; }
+                  return;
+                }
                 deferPostWithoutDialog(error.message);
                 if (++consecutiveNoDialog >= 3) {
                   throw new Error('Trois publications successives dont les réactions restent inaccessibles : parcours mis en pause pour vérifier le calibrage. Ces publications restent NON traitées.');
                 }
                 continue;
               }
-              if (visibleModals().length && !reactionDialog()) item.rejectAfterForeignDialog=true;
+              if (foreignModals().length && !reactionDialog()) item.rejectAfterForeignDialog=true;
               throw error;
             }
           }
-          const outcome=await processList(id);
-          if (outcome === 'cancelled' || !(await checkPause(id))) return;
+          // Seconde lecture du total « NRéactions » : à l'arrivée sur la page
+          // Statistiques il n'est parfois pas encore affiché (~1 s mesuré).
+          if (state.onPageDetour && item.statsReactionTotal==null) {
+            try { item.statsReactionTotal=statsPageReactionTotal(); } catch { /* affichage seulement */ }
+          }
+          let outcome=await processList(id);
+          // Une reprise (plafond, pause) relance processList sur la même
+          // liste : on garde le maximum observé, jamais une somme.
+          item.reactionsSeen=Math.max(item.reactionsSeen||0,listSeen);
+          if (listAnnounced!=null) item.reactionsAnnounced=Math.max(item.reactionsAnnounced||0,listAnnounced);
+          if (outcome === 'cancelled' || !(await checkPause(id))) {
+            if (state.skipRequested) { await abandonCurrentPostForSkip(id); continue; }
+            return;
+          }
           if (outcome === 'limit') {
             state.limitReached = true;
             update('done',`Plafond de ${state.limit.toLocaleString('fr-FR')} clics atteint au milieu d’une publication. Clique sur « Reprendre » : la fenêtre actuelle sera terminée avant de passer à la suivante.`);
@@ -1929,8 +3071,19 @@
           }
           item.phase='closing';
         }
-        if (!(await closeReactions(id))) return;
+        if (!(await closeReactions(id))) {
+          if (state.skipRequested) { await abandonCurrentPostForSkip(id); continue; }
+          return;
+        }
+        if (!(await closePostAway(id))) {
+          if (state.skipRequested) { await abandonCurrentPostForSkip(id); continue; }
+          return;
+        }
         state.posts++;
+        try { if (item.feedPost?.isConnected) rememberPost(item.feedPost); } catch { /* facultatif */ }
+        state.reactionsSeen+=item.reactionsSeen||0;
+        state.reactionsAnnounced+=item.reactionsAnnounced||item.statsReactionTotal||0;
+        listSeen=0; listAnnounced=null;
         consecutiveNoDialog=0;
         if (item.stable) await markCompleted(item.stable);
         pendingPost=null;
@@ -1938,8 +3091,50 @@
         continue;
       }
       // Si une autre fenêtre est ouverte, ne pas tenter de cliquer au travers.
-      if (visibleModals().length) throw new Error('Une autre fenêtre Facebook est ouverte. Ferme-la, puis reprends.');
-      const posts = collectPosts();
+      if (foreignModals().length) throw new Error('Une autre fenêtre Facebook est ouverte. Ferme-la, puis reprends.');
+      // 3.0.17 — Filet de sécurité : plus aucune publication en cours mais
+      // toujours sur une page ouverte par l'extension (Statistiques) → revenir
+      // au fil AVANT de chercher la suivante, sinon le fil paraît vide et le
+      // parcours se déclare terminé à tort.
+      if (state.onPageDetour) {
+        logDiagnosis('detour_return','', 'retour_au_fil_sans_publication_en_cours','filet_de_securite');
+        if (!(await closePostAway(id, true))) { if (state.skipRequested) continue; return; }
+        continue;
+      }
+      if (/^\/content\/insights\b/.test(location.pathname)) {
+        throw new Error('L’onglet est resté sur une page Statistiques alors que le parcours cherchait la publication suivante. Reviens sur le fil de la Page, puis clique sur Reprendre.');
+      }
+      const posts = collectPosts().filter(p => {
+        // 3.0.33 — Preuve en direct (The Queen Is Dead Records) : l'en-tête de
+        // la Page (« Music Producer », « Creator Dashboard ») et la colonne
+        // latérale (« Ad Choices », « Cookies », grille de photos) étaient pris
+        // pour des publications sans position. Ils ne s'ouvraient pas
+        // (2 anomalies) et, surtout, leurs liens de photos — les mêmes que
+        // ceux des publications récentes — faisaient croire que les
+        // publications 1 à 5 étaient déjà traitées : publication sautée sans
+        // signalement. Quand le fil numérote ses cartes, seule une carte
+        // numérotée est une publication.
+        if (postPosition(p)) return true;
+        const main=document.querySelector('main,[role="main"]');
+        return !(main||document).querySelector('[aria-posinset]');
+      });
+      // 3.0.22 — Filet de sécurité « zéro publication sautée » : toute carte
+      // du fil [aria-posinset] située AVANT la dernière position traitée (ou
+      // juste après), affichée, avec sa propre barre d'action, et jamais mise
+      // en file, est reprise en priorité, même si la reconnaissance
+      // habituelle l'a écartée. Chaque rattrapage est noté dans le rapport.
+      if (maxQueuedPos > 0) {
+        for (const card of document.querySelectorAll('[aria-posinset]')) {
+          const pos = Number(card.getAttribute('aria-posinset'));
+          if (!pos || pos > maxQueuedPos + 1 || queuedPositions.has(pos)) continue;
+          if (posts.some(p => p === card || card.contains(p) || p.contains(card))) continue;
+          const r = rect(card);
+          if (!r || r.height < 115 || r.width < 250 || card.closest('[role="dialog"],[aria-modal="true"]')) continue;
+          if (!hasOwnEngagementBar(card) || seenPosts.has(postHandle(card)) || alreadyTaken(card)) continue;
+          logDiagnosis('position_rescued', postHandle(card), 'carte_du_fil_non_reconnue', 'reprise_prioritaire', {position: pos, indicateurs: postIndicators(card)});
+          posts.unshift(card);
+        }
+      }
       // Amorçage : le fil peut être très loin sous la couverture, les photos
       // et les encarts. Ne pas échouer après un ou deux défilements.
       if (!posts.length && state.opens === 0 && state.skipped === 0 && state.inaccessible === 0) {
@@ -1947,10 +3142,11 @@
           throw new Error('Aucune publication reconnue après 15 défilements sur la Page, sans rechargement. '+diagnostics()+
             ' Facebook ne présente pas de fil exploitable sur cette vue. Reprendre continue à la position actuelle.');
         }
+        logBootstrapScan(bootstrapThisRun+1);
         update('running',`Recherche des publications sous les encarts : défilement ${bootstrapThisRun+1}/15…`);
         const moved = await scrollFeed(id);
-        if (!(await checkPause(id))) return;
-        state.bootstrapScrolls++; bootstrapThisRun++;
+        if (!(await checkPause(id))) { if (state.skipRequested) continue; return; }
+        if (!document.hidden) { state.bootstrapScrolls++; bootstrapThisRun++; }
         if (!moved && state.bootstrapScrolls >= 3) {
           throw new Error('Fin de page sans publication reconnue. '+diagnostics()+
             ' Reprendre ne renverra pas en haut.');
@@ -1961,13 +3157,80 @@
       for (const post of posts) {
         const key = postHandle(post);
         if (seenPosts.has(key)) continue;
+        // 3.0.40 — Relevé en direct (Radionysos) : la carte n° 1, redessinée
+        // par Facebook après le retour des Statistiques, avait une nouvelle
+        // identité et a été traitée une seconde fois. Une position déjà prise
+        // en charge n'est jamais reprise (sauf réessai de fin de fil prévu).
+        { const hp=postPosition(post); if (hp && handledPositions.has(hp) && !retryingPositions.has(hp)) { seenPosts.add(key); continue; } }
+        if (alreadyTaken(post)) {
+          // 3.0.33 — Une ressemblance d'identité ne suffit plus à déclarer
+          // traitée une position jamais mise en file : seule la file fait foi.
+          const ap=postPosition(post);
+          if (!ap || handledPositions.has(ap)) { seenPosts.add(key); if (ap) handledPositions.add(ap); continue; }
+          logDiagnosis('position_reprise', key, 'identite_commune_position_jamais_traitee', 'traitee_quand_meme', {position: ap});
+        }
         chosen = {post,key,stable:extractPostKey(post)};
         break;
+      }
+      // 3.0.26 — ORDRE STRICT DES POSITIONS. Preuve (rapport 3.0.23, fenêtre
+      // étroite, onglet masqué) : positions 2 à 5 puis 7 à 10 jamais mises en
+      // file, le parcours ne regardant que les cartes affichées sous ses yeux.
+      // Désormais, aucune publication de position N n'est prise tant que
+      // toutes les positions 1…N-1 n'ont pas été prises en charge. La position
+      // attendue est recherchée (recentrage, défilement vers le haut si
+      // besoin) ; introuvable après ~12 essais : ANOMALIE signalée, jamais un
+      // saut silencieux.
+      {
+        let expected=1; while (handledPositions.has(expected)) expected++;
+        const present=[...document.querySelectorAll('[aria-posinset]')].map(c=>Number(c.getAttribute('aria-posinset'))).filter(Boolean);
+        const chosenPos = chosen ? postPosition(chosen.post) : null;
+        const later = present.some(n=>n>expected) || (chosenPos && chosenPos>expected);
+        if (later && (!chosen || (chosenPos && chosenPos>expected))) {
+          if (seqPos!==expected) { seqPos=expected; seqTries=0; }
+          const card=document.querySelector(`[aria-posinset="${expected}"]`);
+          const match=posts.find(p=>postPosition(p)===expected) || null;
+          if (match) {
+            const mk=postHandle(match);
+            const retrying=retryingPositions.has(expected);   // 3.0.27 — réessai : déjà vue, reprise volontaire
+            // 3.0.33 — Position jamais mise en file : elle est traitée, même si
+            // une autre carte partage ses liens (jamais de saut silencieux).
+            if (!retrying && handledPositions.has(expected) && (seenPosts.has(mk) || alreadyTaken(match))) { seenPosts.add(mk); handledPositions.add(expected); continue; }
+            if (!retrying && !handledPositions.has(expected) && (seenPosts.has(mk) || alreadyTaken(match)))
+              logDiagnosis('position_reprise', mk, 'identite_commune_position_jamais_traitee', 'traitee_quand_meme', {position: expected});
+            chosen={post:match,key:mk,stable:extractPostKey(match)};
+          } else if (seqTries < 12) {
+            seqTries++;
+            update('running',`Recherche de la publication n° ${expected} (pour n’en sauter aucune)… essai ${seqTries}/12`);
+            if (card) card.scrollIntoView({block:'center',inline:'nearest'});
+            else {
+              const el=findFeedScroller();
+              const step=Math.max(390, Math.floor(innerHeight*.74));
+              const minPresent=present.length ? Math.min(...present) : 0;
+              el.scrollTop = (minPresent && minPresent>expected) ? Math.max(0, el.scrollTop-step) : el.scrollTop+step;
+              el.dispatchEvent(new Event('scroll',{bubbles:true}));
+            }
+            if (!(await wait(id,600))) { if (state.skipRequested) continue; return; }
+            continue;
+          } else if (card && rect(card) && rect(card).height>=115 && hasOwnEngagementBar(card)
+                     && (retryingPositions.has(expected) || (!seenPosts.has(postHandle(card)) && !alreadyTaken(card)))) {
+            logDiagnosis('position_rescued', postHandle(card), 'carte_du_fil_non_reconnue', 'reprise_prioritaire', {position: expected, indicateurs: postIndicators(card)});
+            chosen={post:card,key:postHandle(card),stable:extractPostKey(card)};
+          } else {
+            state.failures++;
+            recordForRetry(expected, '', 'failures');
+            logDiagnosis('position_introuvable','', 'position_du_fil_non_traitee', 'aucun_clic',
+              {position: expected, carte_presente: !!card, hauteur: card && rect(card) ? Math.round(rect(card).height) : null});
+            handledPositions.add(expected);
+            update('running',`Publication n° ${expected} introuvable après 12 essais : signalée en anomalie (${anomalyCount()}).`);
+            continue;
+          }
+        }
       }
       if (chosen) {
         idle = 0;
         const {post,key,stable} = chosen;
         seenPosts.add(key);
+        rememberPost(post);
         // Une publication terminée précédemment n'est PAS définitive : de
         // nouvelles personnes peuvent réagir depuis le dernier passage.
         // La mémoire seenPosts empêche les doublons DANS cette session ;
@@ -1979,55 +3242,50 @@
           scrollsSinceOpen=0;
           update('running',`${state.current} : déjà visitée dans le passé, mais réexaminée intégralement (${state.skipped} recontrôle(s)).`);
         }
-        if (isPollPost(post)) {
-          state.pollsSkipped++; state.securitySkipped++;
-          logDiagnosis('security_skip',key,'sondage_detecte','aucun_clic');
-          update('running',`${state.current} : publication ignorée par sécurité (sondage, ${state.securitySkipped}). Aucun clic.`);
-          continue;
-        }
-        // Ne pas qualifier de « sans compteur » une publication dont le bas
-        // et la rangée de réactions ne sont pas encore passés à l'écran.
-        // Repositionnement SANS aucun clic puis nouvelle détection sur la
-        // même carte (ou sa remplaçante avec la même clé stable).
-        let actualPost = post;
-        if (!findReactionOpener(actualPost)) {
-          const repositioned=await seekReactionRow(actualPost,stable,id);
-          if (!(await checkPause(id))) return;
-          if (repositioned) actualPost=repositioned;
-        }
-        if (!findReactionOpener(actualPost)) {
-          state.inaccessible++;
-          const evidence=readOnlyReactionEvidence(actualPost);
-          if (evidence.visible) state.visibleUnrecognized++;
-          else state.noReactionEvidence++;
-          logDiagnosis(evidence.visible?'visual_unrecognized':'no_evidence',key,
-            'ouvre_reactions_introuvable_apres_repositionnement',evidence.signal,snapshotPost(actualPost));
-          missesSinceOpen++;
-          update('running',evidence.visible ?
-            `${state.current} : indices visibles de réactions, mais ouverture non reconnue. Aucun clic tenté (${state.visibleUnrecognized}).` :
-            `${state.current} : aucun indice de réactions identifié après repositionnement. Cela ne prouve pas leur absence (${state.noReactionEvidence}).`);
-          if (missesSinceOpen >= 12 && state.opens === 0) {
-            throw new Error('12 publications reconnues, mais aucun raccourci de réactions identifié avec certitude. '+diagnostics()+' Arrêt sans clic.');
-          }
-          if (missesSinceOpen >= 18) {
-            throw new Error('18 publications successives sans ouvreur de réactions reconnu. Consulte les indicateurs et le diagnostic. Parcours interrompu pour éviter des clics erronés.');
-          }
-          continue;
-        }
+        // 3.0 : Facebook a déplacé le bouton « Voir qui a réagi » du fil vers
+        // la vue détaillée sur une partie des publications (mais pas toutes :
+        // certaines l'exposent encore directement). Chaque publication
+        // non-sondage est donc mise en file ; le bloc d'ouverture choisit la
+        // bonne stratégie (directe ou vue détaillée) avant tout clic.
         clickedElements = new WeakSet();
         // On ne retire cet élément qu'APRES fermeture et traitement. Ainsi,
         // « Reprendre » ne le saute pas si la détection de la fenêtre échoue.
-        pendingPost={post:actualPost,key,stable,phase:'opening'};
+        pendingPost={post,feedPost:post,key,stable,phase:'opening',link:postLink(post),snippet:clean(post.querySelector('[data-ad-preview="message"],[data-ad-comet-preview="message"]')?.innerText || '').slice(0,70)};
+        const queuedPos = postPosition(post);
+        pendingPost.pos = queuedPos;
+        const isRetry = !!queuedPos && retryingPositions.has(queuedPos);
+        if (isRetry) failedPosts.delete(key);
+        if (queuedPos) {
+          // Trou dans les positions : noté pour diagnostic (le filet ci-dessus
+          // le rattrape au tour suivant s'il est encore affiché).
+          if (!isRetry && maxQueuedPos && queuedPos > maxQueuedPos + 1) {
+            const missing = []; for (let m = maxQueuedPos + 1; m < queuedPos && missing.length < 10; m++) if (!queuedPositions.has(m)) missing.push(m);
+            if (missing.length) logDiagnosis('position_gap','', 'positions_non_mises_en_file', '', {manquantes: missing, suivante: queuedPos});
+          }
+          queuedPositions.add(queuedPos); handledPositions.add(queuedPos); maxQueuedPos = Math.max(maxQueuedPos, queuedPos);
+        }
+        hiddenAutoRetries = 0;
+        logDiagnosis('post_start',key,isRetry?'reessai_fin_de_fil':'publication_en_file',stable?'cle_stable':(postIdentities(post).size?'identite_secondaire':'cle_provisoire'),{position:queuedPos});
         missesSinceOpen=0;scrollsSinceOpen=0;
         continue;
       }
       update('running',`Recherche de publications plus anciennes… ${state.posts} terminée(s), ${state.skipped} recontrôlée(s).`);
       logFeedScan(posts);
       const moved = await scrollFeed(id);
-      if (!(await checkPause(id))) return;
-      scrollsSinceOpen++;
-      if (moved) idle = 0;
-      else idle++;
+      if (!(await checkPause(id))) { if (state.skipRequested) continue; return; }
+      // 3.0.18 — Onglet masqué : le fil ne se charge pas ; ne pas compter
+      // ces défilements comme des échecs (pas de faux « fin du fil »).
+      if (!document.hidden) {
+        // 3.0.27 — Seuls les défilements qui font AVANCER le fil comptent
+        // comme « défilements sans ouverture » ; une attente en bas du fil
+        // n'est jamais une erreur.
+        if (moved) { idle = 0; scrollsSinceOpen++; }
+        else idle++;
+      }
+      if (moved && feedEndSince) {
+        logDiagnosis('feed_end_resumed','', 'chargement_repris','',{attente_s:Math.round((Date.now()-feedEndSince)/1000)});
+        feedEndSince = 0;
+      }
       // En l'absence de réactions reconnues malgré des publications, conserver
       // un plafond de défilements, sans rejeter les zones d'en-tête de la Page.
       if (state.opens === 0 && state.posts === 0 && state.skipped === 0 && scrollsSinceOpen >= 8) {
@@ -2036,13 +3294,49 @@
       if (scrollsSinceOpen >= 12) {
         throw new Error('Douze défilements consécutifs sans ouverture de réactions : parcours arrêté.');
       }
-      // Arrêt après plusieurs tentatives au bas du chargement progressif.
       if (idle >= 6) {
-        if (state.posts+state.skipped+state.inaccessible+state.pollsSkipped === 0) {
+        if (state.posts+state.skipped+state.inaccessible+state.pollsSkipped+state.failures === 0) {
           throw new Error('Aucune publication détectée. Ouvre la section Publications de ta Page, puis reprends.');
         }
-        update('done',`Parcours terminé : ${state.posts} publication(s) achevée(s), ${state.skipped} recontrôlée(s), ${state.visibleUnrecognized} avec indices non reconnus, ${state.noReactionEvidence} sans indices fiables, ${state.securitySkipped} ignorée(s) par sécurité, ${state.failures} non ouverte(s) à vérifier.${shortfallPosts ? ` ${shortfallPosts} liste(s) de réactions incomplète(s) côté Facebook (total annoncé non atteint).` : ''}`);
-        return;
+        // 3.0.27 — Réessai, une seule fois, de chaque publication mise de
+        // côté (anomalie) : on remonte jusqu'à elle grâce à l'ordre strict
+        // des positions. Réussie, son anomalie disparaît ; échouée de
+        // nouveau, l'anomalie reste.
+        const toRetry = retryRecords.filter(r=>!r.retried);
+        if (toRetry.length) {
+          for (const r of toRetry) {
+            r.retried = true;
+            handledPositions.delete(r.pos);
+            retryingPositions.add(r.pos);
+            if (r.key) failedPosts.delete(r.key);
+            if (r.counter==='inaccessible') state.inaccessible=Math.max(0,state.inaccessible-1);
+            else state.failures=Math.max(0,state.failures-1);
+          }
+          logDiagnosis('retry_start','', 'reessai_des_anomalies','',{positions:toRetry.map(r=>r.pos)});
+          update('running',`Bas du fil : nouvel essai de ${toRetry.length} publication(s) mise(s) de côté (positions ${toRetry.map(r=>r.pos).join(', ')})…`);
+          idle = 0; scrollsSinceOpen = 0;
+          continue;
+        }
+        // 3.0.27 — Plus de « Parcours terminé » automatique : une fin déclarée
+        // trop tôt (chargement lent, souci réseau) passerait pour un succès.
+        // On indique la position la plus ancienne atteinte et on réessaie de
+        // charger la suite, sans limite et sans se bloquer.
+        let lastPos = 0; for (const n of handledPositions) lastPos = Math.max(lastPos, n);
+        if (!feedEndSince) {
+          feedEndSince = Date.now();
+          logDiagnosis('feed_end_wait','', 'plus_de_publication_chargee','',{derniere_position:lastPos||null, anomalies:anomalyCount()});
+        }
+        const waited = Math.round((Date.now()-feedEndSince)/1000);
+        update('running',`Publication la plus ancienne atteinte pour l’instant : n° ${lastPos||'?'}. Facebook ne charge rien de plus ancien : nouvel essai toutes les 10 s (attente ${waited} s). ${state.posts} publication(s) achevée(s), ${anomalyCount()} anomalie(s), ${state.reactionsSeen.toLocaleString('fr-FR')} réaction(s) analysée(s). Tu peux arrêter à tout moment.`);
+        const el = findFeedScroller();
+        el.scrollTop = Math.max(0, el.scrollTop - Math.floor(innerHeight*.6));
+        el.dispatchEvent(new Event('scroll',{bubbles:true}));
+        if (!(await wait(id,900))) { if (state.skipRequested) continue; return; }
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll',{bubbles:true}));
+        if (!(await wait(id,9000))) { if (state.skipRequested) continue; return; }
+        idle = 5;
+        continue;
       }
     }
   }
@@ -2050,7 +3344,7 @@
     const outcome = await processList(id);
     if (outcome === 'cancelled' || !(await checkPause(id))) return;
     if (outcome === 'limit') update('done',`Maximum de ${state.limit} clic(s) atteint.`);
-    else update('done', lastListNote ? `Liste parcourue, mais incomplète : ${lastListNote}` : 'Liste entièrement parcourue.');
+    else update('done', `Liste entièrement parcourue : ${listSeen.toLocaleString('fr-FR')} réaction(s) analysée(s).`);
   }
   // Affichage seulement : explication claire + action suivante.
   // state.pauseReason conserve le message technique d'origine (certains tests de texte en dépendent).
@@ -2078,13 +3372,36 @@
     for (const [pattern, what, next] of PAUSE_HELP) if (pattern.test(text)) return `${what} ${next}`;
     return `${text} Vérifie l’écran Facebook, puis clique sur Reprendre ou Arrêter.`;
   }
+  let hiddenAutoRetries = 0;   // 3.0.23 — remis à zéro à chaque nouvelle publication
   function launchWorker(id) {
     if (state.workerActive) { pendingRunId = id; return; }
     pendingRunId = 0;
     state.workerActive = true;
     (state.mode === 'page' ? runPage(id) : runManual(id)).catch(error => {
       if (id === state.runId && !state.cancel) {
-        state.paused = true; state.pauseReason = error.message || String(error);
+        const reason = error.message || String(error);
+        // 3.0.23 — Preuve (rapport 3.0.22) : une fenêtre (Claude) posée sur
+        // Chrome a mis le parcours en pause. Windows signale alors la page
+        // comme masquée ; Facebook n'y affiche plus rien de neuf et une étape
+        // échoue. Toute pause de sécurité est désormais journalisée avec sa
+        // cause. Si l'échec survient page masquée (ou juste au retour), on
+        // n'interrompt PAS le parcours : il reprend seul, sur la même
+        // publication, dès que la page est de nouveau visible (3 fois au plus
+        // par publication). Les vraies alertes restent des pauses.
+        const hiddenRelated = document.hidden || Date.now() - lastHiddenChange < 6000;
+        const realAlert = /(?:semble limiter|Restriction Facebook|Trois clics sans confirmation|fenêtre Facebook étrangère|Ferme d’abord la fenêtre|autre fenêtre Facebook|La Page Facebook a changé|trop d’itérations)/i.test(reason);
+        logDiagnosis('safety_pause', pendingPost?.key || '', 'pause_de_securite', hiddenRelated ? 'page_masquee' : 'page_visible', {raison: reason.slice(0,180), reprise_auto: hiddenRelated && !realAlert && hiddenAutoRetries < 3});
+        if (state.mode === 'page' && hiddenRelated && !realAlert && hiddenAutoRetries < 3) {
+          hiddenAutoRetries++;
+          update('running', 'Page masquée par une autre fenêtre : reprise automatique dès qu’elle est de nouveau visible…');
+          (async () => {
+            while (document.hidden && id === state.runId && !state.cancel) await sleep(500);
+            await sleep(1200);
+            if (id === state.runId && !state.cancel && state.phase === 'running' && !state.workerActive) launchWorker(id);
+          })();
+          return;
+        }
+        state.paused = true; state.pauseReason = reason;
         update('paused',`Pause de sécurité : ${explainPause(state.pauseReason)}`);
       }
     }).finally(() => {
@@ -2117,13 +3434,13 @@
       if (!ready) scanCalibration={rightGap:0,tag:null,auto:true};
     }
     state.mode = mode; state.attempts=0; state.confirmed=0; state.verifying=false; state.scrolls=0;
-    state.posts=0; state.skipped=0; state.pollsSkipped=0; state.securitySkipped=0; state.inaccessible=0; state.visibleUnrecognized=0; state.noReactionEvidence=0; state.failures=0; state.opens=0; state.feedScrolls=0; state.current='';
+    state.posts=0; state.skipped=0; state.pollsSkipped=0; state.securitySkipped=0; state.inaccessible=0; state.visibleUnrecognized=0; state.noReactionEvidence=0; state.zeroReactions=0; state.reactionsSeen=0; state.reactionsAnnounced=0; state.hiddenMs=0; shortfallPosts=0; skippedPosts.length=0; state.failures=0; state.opens=0; state.feedScrolls=0; state.current=''; state.manualSkips=0; state.skipRequested=false;
     diagnosisLog=[]; snapshotsTaken=0; lastClickInfo=null; feedScansLogged=0;
     state.historyCount=0; state.delay=options.delay; state.limit=limit;
     state.batchLimit=mode === 'page' ? limit : 0; state.limitReached=false;
     state.pageKey=pageKey; state.pageInitialized=false; state.bootstrapScrolls=0;
     state.cancel=false; state.paused=false; state.pauseReason='';
-    clickedElements=new WeakSet(); seenPosts=new Set(); historyPosts=new Set();
+    clickedElements=new WeakSet(); seenPosts=new Set(); seenIdentities=new Set(); handledPositions=new Set(); seqPos=0; seqTries=0; retryRecords=[]; retryingPositions=new Set(); feedEndSince=0; historyPosts=new Set();
     initialPageAnchor=mode==='page' ? (options.startAnchor || null) : null;
     temporaryHandles=new WeakMap(); nextTemporaryHandle=0;
     lastReactionDialog=null; pendingPost=null; failedPosts=new Set(); lastFailedReason='';
@@ -2141,6 +3458,40 @@
     if (pageKey === state.pageKey) { historyPosts.clear(); state.historyCount=0; }
     return {cleared:true};
   }
+  // 3.0.30 — Pilotage automatisé pour les tests. DÉSACTIVÉ par défaut : il ne
+  // répond que si l'utilisateur a coché « Autoriser le pilotage automatisé »
+  // dans la fenêtre de l'extension (valable 2 h). Commandes reçues par
+  // window.postMessage depuis la page elle-même ; plafond forcé de 1 à 10
+  // invitations par lancement ; aucune autre action que celles de la fenêtre.
+  const AUTOMATION_KEY='tqAutomationUntil';
+  window.addEventListener('message', async ev => {
+    if (ev.source!==window) return;
+    const m=ev.data;
+    if (!m || m.tqidr!=='cmd' || typeof m.cmd!=='string') return;
+    const reply=payload => { try { window.postMessage({tqidr:'reply', id:m.id, ...payload}, location.origin); } catch { /* sans effet */ } };
+    let until=0;
+    try { until=Number((await chrome.storage.local.get(AUTOMATION_KEY))[AUTOMATION_KEY])||0; } catch { until=0; }
+    if (!(until>Date.now())) { reply({error:'pilotage_desactive'}); return; }
+    try {
+      switch(m.cmd) {
+        case 'status': reply({status:own()}); break;
+        case 'diag': reply({diag:safeDiagnosisReport()}); break;
+        case 'start': {
+          const mode=m.mode==='page' ? 'page' : 'manual';
+          const limit=Number.isInteger(m.limit) && m.limit>=1 && m.limit<=10 ? m.limit : 1;
+          reply({status:await start(mode,{delay:2500, limit, pageLimit:limit})});
+          break;
+        }
+        case 'stop': reply({status:stop()}); break;
+        case 'skip': skipButton?.click(); reply({status:own()}); break;
+        case 'lang':
+          if (window.TQ_I18N?.languages?.includes(m.lang)) await window.TQ_I18N.save(m.lang);
+          reply({lang:window.TQ_I18N?.lang||'fr'});
+          break;
+        default: reply({error:'commande_inconnue'});
+      }
+    } catch(e) { reply({error:String(e?.message||e)}); }
+  });
   chrome.runtime.onMessage.addListener((message,_sender,sendResponse) => {
     switch(message?.type) {
       case 'PING': case 'GET_STATUS': sendResponse(own()); break;

@@ -13,10 +13,10 @@
       <div class="headerText"><span class="eyebrow">TQIDr Labs <span class="eyebrowDot" aria-hidden="true">·</span> Extension Chrome</span>
         <h1>Invitations réactions</h1>
         <p>Extension locale <span aria-hidden="true">·</span> v<span id="appVersion">…</span></p></div>
-      <div class="langSwitch" role="group" aria-label="Langue / Language / Idioma"><button type="button" id="langFr" aria-pressed="true" title="Français" aria-label="Français"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="10" height="20" fill="#0055a4"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#ef4135"/></svg></button><button type="button" id="langEn" aria-pressed="false" title="English" aria-label="English"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.6"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/><path d="M15 0V20M0 10H30" stroke="#c8102e" stroke-width="3.4"/></svg></button><button type="button" id="langEs" aria-pressed="false" title="Español" aria-label="Español"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#aa151b"/><rect y="5" width="30" height="10" fill="#f1bf00"/></svg></button></div>
+      <div class="langSwitch" role="group" aria-label="Langue / Language / Idioma / Lingua / Sprache / Idioma / Язык / اللغة"><button type="button" id="langFr" aria-pressed="true" title="Français" aria-label="Français"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="10" height="20" fill="#0055a4"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#ef4135"/></svg></button><button type="button" id="langEn" aria-pressed="false" title="English" aria-label="English"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.6"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/><path d="M15 0V20M0 10H30" stroke="#c8102e" stroke-width="3.4"/></svg></button><button type="button" id="langEs" aria-pressed="false" title="Español" aria-label="Español"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#aa151b"/><rect y="5" width="30" height="10" fill="#f1bf00"/></svg></button><button type="button" id="langIt" aria-pressed="false" title="Italiano" aria-label="Italiano"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="10" height="20" fill="#009246"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#ce2b37"/></svg></button><button type="button" id="langDe" aria-pressed="false" title="Deutsch" aria-label="Deutsch"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="7" fill="#000"/><rect y="6.67" width="30" height="6.67" fill="#dd0000"/><rect y="13.33" width="30" height="6.67" fill="#ffce00"/></svg></button><button type="button" id="langPt" aria-pressed="false" title="Português" aria-label="Português"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#ff0000"/><rect width="12" height="20" fill="#006600"/><circle cx="12" cy="10" r="3.6" fill="#ffcc00"/><circle cx="12" cy="10" r="2.2" fill="#ff0000"/></svg></button><button type="button" id="langRu" aria-pressed="false" title="Русский" aria-label="Русский"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="7" fill="#fff"/><rect y="6.67" width="30" height="6.67" fill="#0039a6"/><rect y="13.33" width="30" height="6.67" fill="#d52b1e"/></svg></button><button type="button" id="langAr" aria-pressed="false" title="العربية" aria-label="العربية"><svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#0b6e4f"/><text x="15" y="15" text-anchor="middle" font-size="13" font-family="Tahoma,Arial,sans-serif" font-weight="700" fill="#fff">ع</text></svg></button></div>
     </header>
     <section class="modegrid" aria-label="Modes d'utilisation">
-      <div class="mode"><strong>Une publication</strong><p>Clique sur un emoji de réaction de la publication pour ouvrir la liste des personnes ayant réagi. L’extension sélectionne automatiquement « Toutes » si nécessaire, puis parcourt la liste et envoie les invitations disponibles.</p><button id="startManual" class="secondary action">Lancer les invitations</button></div>
+      <div class="mode"><strong>Une publication</strong><p>Ouvre d’abord la liste des réactions de la publication (pas celle d’un commentaire) : clique sur les emojis de réaction sous la publication ou, si ta Page ne les affiche pas, ouvre les statistiques de la publication puis clique sur ses emojis. Laisse cette fenêtre ouverte, puis clique sur le bouton ci-dessous. L’extension sélectionne « Toutes » si besoin, fait défiler la liste jusqu’au bout et invite chaque personne qui peut l’être, jusqu’au maximum fixé dans les réglages avancés.</p><button id="startManual" class="secondary action">Lancer les invitations</button></div>
       <div class="mode featured"><strong>Toute la Page</strong><p>Ouvre la Page Facebook, puis clique sur le bouton ci-dessous. L’extension repère elle-même les réactions de chaque publication (aucun calibrage), parcourt les publications une à une et envoie les invitations disponibles, jusqu’à la limite choisie ci-dessous. Chaque nouveau lancement réexamine les publications, même déjà visitées.</p><button id="startPage" class="primary action">Lancer les invitations sur la Page</button></div>
     </section>
     <p class="autoCloseHint">Cette fenêtre se ferme automatiquement au lancement. L’avancement se suit dans le panneau flottant sur Facebook, que tu peux déplacer et réduire.</p>
@@ -30,7 +30,7 @@
       <div class="rangeLabels"><span>10</span><span>5 000</span><strong>Aucune limite</strong></div>
       <p class="limitHint">Curseur : 10 à 5 000 invitations, dernière position « Aucune limite ». Saisie libre : 0 à 100 000 ; <strong>0 = Aucune limite</strong>.</p>
       <p id="unlimitedAdvice" class="unlimitedAdvice" role="status" hidden><strong>Conseil de prudence :</strong> sans limite, l’extension ne s’arrête pas à un nombre défini d’invitations. Nous recommandons de ne pas dépasser <strong>100 invitations par jour</strong> afin de réduire le risque de restrictions temporaires de Facebook. Ce seuil est indicatif, et non officiellement garanti. <strong>Tu restes libre de poursuivre</strong>, dans les limites imposées par Facebook.</p>
-      <p class="limitInfo">Au plafond, « Reprendre » ajoute le même quota et continue au même endroit, sans recalibrer (tant que l’onglet Facebook n’est pas actualisé). Chaque nouveau lancement réexamine les publications, même déjà visitées. Une prolongation conserve le parcours en cours, sans revenir au début. Sondages exclus ; pause en cas de problème.</p>
+      <p class="limitInfo">Au plafond, « Reprendre » ajoute le même quota et continue au même endroit, sans recalibrer (tant que l’onglet Facebook n’est pas actualisé). Chaque nouveau lancement réexamine les publications, même déjà visitées. Une prolongation conserve le parcours en cours, sans revenir au début. Sondages inclus, sans jamais toucher au vote ; pause en cas de problème.</p>
     </section>
     <div class="settingsSide">
     <section class="calibration"><strong>Repère des réactions</strong>
@@ -44,6 +44,8 @@
       <div class="inline"><input id="delay" type="number" min="1000" max="30000" step="500" value="2500"><span>millisecondes</span></div>
       <label for="manualLimit">Maximum — mode « Une publication »</label>
       <div class="inline"><input id="manualLimit" type="number" min="0" max="100000" step="1" value="0"><span>0 = sans plafond propre à l'extension</span></div>
+      <label class="automation"><input id="automation" type="checkbox"> <span>Autoriser le pilotage automatisé par Claude pendant 2 h (tests, 10 invitations au plus par lancement)</span></label>
+      <p id="automationUntil" class="automationUntil" hidden></p>
       </div>
     </details>
     </div>
@@ -53,22 +55,45 @@
       <p id="detail">Ouvre la Page ou les réactions d'une publication.</p>
       <p id="dailyAdvice" class="dailyAdvice" hidden><strong>Conseil de prudence :</strong> nous recommandons de limiter les invitations à <strong>100 par jour</strong> pour réduire le risque de restriction temporaire par Facebook. Ce seuil est indicatif, non officiellement garanti. <strong>Tu peux choisir de poursuivre</strong> avec « Reprendre » ; une confirmation sera demandée lorsque la reprise autorise plus de 100 invitations cumulées.</p>
       <p id="unconfirmedAlert" class="unconfirmedAlert" role="status" hidden></p>
-      <div class="miniStats">
-        <div><strong id="posts">0</strong><small>Publications finies</small></div>
-        <div><strong id="securitySkipped">0</strong><small>Publications ignorées — sécurité</small></div>
-        <div><strong id="visibleUnrecognized">0</strong><small>Indices visibles, réactions non reconnues</small></div>
-        <div><strong id="noReactionEvidence">0</strong><small>Réactions non détectées</small></div>
-        <div><strong id="opens">0</strong><small>Fenêtres de réactions ouvertes</small></div>
-        <div><strong id="failures">0</strong><small>Publications non ouvertes, à revoir</small></div>
-      </div>
-      <p class="hint">La détection des indices visibles est indicative : elle ne garantit pas qu'un compteur soit exploitable. « Non détectées » ne signifie pas « sans réactions ».</p>
-      <button id="copyDiagnostics" class="reset" type="button" disabled>Copier le diagnostic de la session</button>
+      <button id="copyDiagnostics" class="diagButton" type="button" disabled>Copier le diagnostic de la session</button>
       <p id="diagnosticsCopied" class="hint" role="status" hidden></p>
+      <details class="statDetails"><summary>Détails</summary>
+      <div class="statGroups">
+        <div class="statGroup"><p class="statTitle">Invitations</p>
+          <div class="statRow"><span>Envoyées, confirmées à l’écran</span><strong id="st_confirmed">0</strong></div>
+          <div class="statRow"><span>Clics sur « Inviter »</span><strong id="st_attempts">0</strong></div>
+          <div class="statRow"><span>Clics sans confirmation visuelle</span><strong id="st_unconfirmed">0</strong></div>
+          <div class="statRow"><span>Maximum fixé</span><strong id="st_limitShown">0</strong></div>
+        </div>
+        <div class="statGroup"><p class="statTitle">Publications</p>
+          <div class="statRow"><span>Terminées</span><strong id="st_posts">0</strong></div>
+          <div class="statRow"><span>Sans réaction (0 J’aime)</span><strong id="st_zeroReactions">0</strong></div>
+          <div class="statRow"><span>Passées manuellement</span><strong id="st_manualSkips">0</strong></div>
+          <div class="statRow"><span>Ignorées par sécurité (sondages)</span><strong id="st_pollsSkipped">0</strong></div>
+          <div class="statRow"><span>Recontrôlées (déjà vues lors d’une session passée)</span><strong id="st_skipped">0</strong></div>
+          <div class="statRow"><span>Listes de réactions ouvertes</span><strong id="st_opens">0</strong></div>
+        </div>
+        <div class="statGroup"><p class="statTitle">Réactions</p>
+          <div class="statRow"><span>Réactions analysées</span><strong id="st_reactionsSeen">0</strong></div>
+          <div class="statRow"><span>Défilements de listes de réactions</span><strong id="st_scrolls">0</strong></div>
+          <div class="statRow"><span>Défilements du fil</span><strong id="st_feedScrolls">0</strong></div>
+        </div>
+        <div class="statGroup"><p class="statTitle">Anomalies et contrôles</p>
+          <div class="statRow"><span>Anomalies (rapport à envoyer)</span><strong id="st_anomalies">0</strong></div>
+          <div class="statRow"><span>Publications non ouvertes</span><strong id="st_failures">0</strong></div>
+          <div class="statRow"><span>Réactions inaccessibles</span><strong id="st_inaccessible">0</strong></div>
+          <div class="statRow"><span>Indices visibles, réactions non reconnues</span><strong id="st_visibleUnrecognized">0</strong></div>
+          <div class="statRow"><span>Sans indice de réaction détecté</span><strong id="st_noReactionEvidence">0</strong></div>
+          <div class="statRow"><span>Temps en arrière-plan (s)</span><strong id="st_hiddenSeconds">0</strong></div>
+        </div>
+      </div>
+      </details>
     </section>
     <div class="actions"><button id="pause" class="secondary" disabled>Pause</button><button id="stop" class="danger" disabled>Arrêter</button></div>
     <p class="footnote">Le bouton « Lancer les invitations sur la Page » repère automatiquement les réactions de chaque publication, sans calibrage. Chaque session réexamine les publications, y compris celles déjà traitées auparavant : de nouvelles réactions peuvent avoir été ajoutées. Le mode « Toute la Page » ne clique que sur le bouton « Inviter » d'une fenêtre de réactions reconnue. Les invitations réellement envoyées et les limites sont décidées par Facebook. La détection des publications dépend de son interface ; aucune visite de profil.</p>
   </main>
   <script src="i18n.js"></script>
+  <script src="i18n-more.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

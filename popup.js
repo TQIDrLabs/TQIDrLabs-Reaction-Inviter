@@ -7,18 +7,31 @@ const tqObserver = new MutationObserver(() => {
   if (tqBusy) return; tqBusy = true;
   try { TQ.translateTree(document); } finally { tqBusy = false; tqObserver.takeRecords(); }
 });
+// 3.0.29 — 8 langues : FR, EN, ES, IT, DE, PT, RU, AR (deux lignes de 4 drapeaux).
+const LANG_BUTTONS = [['langFr','fr'],['langEn','en'],['langEs','es'],['langIt','it'],['langDe','de'],['langPt','pt'],['langRu','ru'],['langAr','ar']];
 function applyLang() {
   tqBusy = true;
   try { TQ.translateTree(document); } finally { tqBusy = false; tqObserver.takeRecords(); }
-  $('langFr').setAttribute('aria-pressed', String(TQ.lang === 'fr'));
-  $('langEn').setAttribute('aria-pressed', String(TQ.lang === 'en'));
-  $('langEs').setAttribute('aria-pressed', String(TQ.lang === 'es'));
+  for (const [id, code] of LANG_BUTTONS) $(id).setAttribute('aria-pressed', String(TQ.lang === code));
 }
 async function chooseLang(l) { await TQ.save(l); showStatus(lastStatus); applyLang(); }
-$('langFr').addEventListener('click', () => chooseLang('fr'));
-$('langEn').addEventListener('click', () => chooseLang('en'));
-$('langEs').addEventListener('click', () => chooseLang('es'));
+for (const [id, code] of LANG_BUTTONS) $(id).addEventListener('click', () => chooseLang(code));
 tqObserver.observe(document.documentElement, {childList: true, subtree: true, characterData: true});
+// 3.0.30 — Pilotage automatisé (tests) : désactivé par défaut, valable 2 h une fois coché.
+const AUTOMATION_KEY = 'tqAutomationUntil';
+async function showAutomation() {
+  let until = 0;
+  try { until = Number((await chrome.storage.local.get(AUTOMATION_KEY))[AUTOMATION_KEY]) || 0; } catch { until = 0; }
+  const on = until > Date.now();
+  $('automation').checked = on;
+  $('automationUntil').hidden = !on;
+  $('automationUntil').textContent = on ? '⏱ ' + new Date(until).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '';
+}
+$('automation').addEventListener('change', async () => {
+  try { await chrome.storage.local.set({[AUTOMATION_KEY]: $('automation').checked ? Date.now() + 2 * 3600 * 1000 : 0}); } catch { /* stockage indisponible */ }
+  showAutomation();
+});
+showAutomation();
 TQ.load().then(applyLang);
 // Le numéro affiché provient du manifeste : aucune version écrite en dur.
 $('appVersion').textContent = chrome.runtime.getManifest().version;
@@ -57,13 +70,24 @@ function showStatus(status) {
   const alert = $('unconfirmedAlert');
   alert.hidden = Boolean(lastStatus.verifying) || unconfirmed === 0;
   alert.textContent = alert.hidden ? '' : `${unconfirmed} clic${unconfirmed === 1 ? '' : 's'} sans confirmation visuelle. Vérifie les invitations si le nombre augmente.`;
-  $('posts').textContent = lastStatus.posts || 0;
-  $('securitySkipped').textContent = lastStatus.securitySkipped || 0;
-  $('visibleUnrecognized').textContent = lastStatus.visibleUnrecognized || 0;
-  $('noReactionEvidence').textContent = lastStatus.noReactionEvidence || 0;
   $('copyDiagnostics').disabled = !activeTabId;   // 2.24.10.2 : toujours disponible, même sans échec (le rapport contient alors un résumé)
-  $('opens').textContent = lastStatus.opens || 0;
-  $('failures').textContent = lastStatus.failures || 0;
+  // 3.0.18 — Tous les indicateurs mesurés, regroupés par type.
+  const n = v => Number(v || 0).toLocaleString('fr-FR');
+  const values = {
+    confirmed, attempts: lastStatus.attempts, unconfirmed,
+    limitShown: Number(lastStatus.limit) > 0 ? n(lastStatus.limit) : '—',
+    posts: lastStatus.posts, zeroReactions: lastStatus.zeroReactions, manualSkips: lastStatus.manualSkips,
+    pollsSkipped: lastStatus.pollsSkipped, skipped: lastStatus.skipped, opens: lastStatus.opens,
+    reactionsSeen: lastStatus.reactionsSeen, scrolls: lastStatus.scrolls, feedScrolls: lastStatus.feedScrolls,
+    anomalies: lastStatus.anomalies ?? lastStatus.failures, failures: lastStatus.failures, inaccessible: lastStatus.inaccessible,
+    visibleUnrecognized: lastStatus.visibleUnrecognized, noReactionEvidence: lastStatus.noReactionEvidence,
+    hiddenSeconds: lastStatus.hiddenSeconds
+  };
+  for (const [key, value] of Object.entries(values)) {
+    const el = $('st_' + key);
+    if (el) el.textContent = typeof value === 'string' ? value : n(value);
+  }
+  $('st_anomalies').classList.toggle('warn', Number(values.anomalies || 0) > 0);
   $('detail').textContent = lastStatus.detail || 'Prêt à lancer le traitement.';
   $('calibState').textContent = lastStatus.calibrationArmed ? 'Calibrage actif : clique une fois sur un emoji à droite. Le clic est intercepté.' : 'Détection automatique : aucun calibrage à faire.';
   const active = ['running','paused'].includes(lastStatus.phase);

@@ -13,6 +13,31 @@ Extension Chrome qui invite, depuis une Page Facebook que vous administrez, les 
 
 > **Projet indépendant.** Cette extension n'est ni affiliée, ni approuvée, ni parrainée par Meta ou Facebook. « Facebook » est une marque de Meta Platforms, Inc., citée ici uniquement pour décrire la fonction.
 
+## Nouveautés de la version 3 : les deux interfaces de Facebook
+
+Début décembre 2026, Facebook a déployé une nouvelle interface pour les Pages. La barre « Voir qui a réagi » a disparu du fil des publications. Les versions 2.x ne trouvaient donc plus la liste des réactions : le parcours restait bloqué.
+
+**La version 3 résout ce blocage.** Pour chaque publication, l'extension ouvre sa page de statistiques, où la liste des réactions reste accessible. Elle y accède par l'icône des vues de la publication ou par le bouton des statistiques et publicités, selon ce que Facebook affiche. Elle traite ensuite la liste, puis revient au fil et passe à la publication suivante.
+
+**Les Pages qui ont encore l'ancienne interface fonctionnent toujours.** Elles suivent le même chemin par les statistiques. Pour une publication dont Facebook ne fournit pas de statistiques, comme certains Reels partagés, l'extension ouvre les réactions directement depuis le fil, comme le faisaient les versions précédentes.
+
+L'extension n'a pas besoin de savoir quelle interface affiche votre Page. Les deux cas ont été testés en conditions réelles sur plusieurs Pages.
+
+**Un affichage plus complet.**
+
+- **Panneau de suivi sur Facebook :**
+  - la version en cours s'affiche dans l'en-tête ;
+  - une jauge montre les invitations envoyées par rapport au maximum choisi ;
+  - le cadre « Publications » indique où en est le parcours (par exemple 26 / 27, en cours) et combien de publications vous avez passées ;
+  - le cadre « Réactions » indique l'avancement de la publication en cours (réactions analysées sur le total annoncé par Facebook) et le cumul de la session ;
+  - le bouton « Passer cette publication » abandonne la publication en cours et passe à la suivante ;
+  - le volet repliable « Détails » regroupe les publications sans réaction, les anomalies (leur nombre s'affiche aussi sur le titre du volet), les sondages ignorés par sécurité et la liste des publications passées, avec leur lien ;
+  - le bouton « Rapport » télécharge un diagnostic anonymisé de la session, conservé même après un rechargement de la page.
+- **Fenêtre de l'extension :**
+  - 8 drapeaux de langue, sur deux lignes ;
+  - des explications réécrites pour chaque mode ;
+  - les statistiques détaillées, dans un volet « Détails » replié par défaut.
+
 ## Avertissement important
 
 - Facebook peut limiter ou suspendre un compte qui envoie beaucoup d'invitations, et ses conditions d'utilisation encadrent les automatisations. **Vous l'utilisez à vos risques**, avec modération. L'auteur n'est pas responsable des conséquences.
@@ -23,7 +48,7 @@ Extension Chrome qui invite, depuis une Page Facebook que vous administrez, les 
 ## Fonctionnement
 
 - Deux modes : **Une publication** ou **Toute la Page** (parcours automatique du fil).
-- Interface en **français, anglais et espagnol** : drapeaux en haut de la popup (par défaut, la langue de Chrome).
+- Interface en **8 langues** (français, anglais, espagnol, italien, allemand, portugais, russe, arabe) : drapeaux en haut de la popup (par défaut, la langue de Chrome).
 - Détection automatique, aucun calibrage.
 - Chaque lancement recontrôle les publications sans rien mémoriser : de nouvelles réactions ont pu arriver. Les personnes déjà invitées sont ignorées.
 - **Choisir la publication de départ :** en mode « Toute la Page », ouvrez d'abord la fenêtre des réactions de la publication par laquelle vous voulez commencer, puis lancez le parcours depuis la popup. L'extension referme la fenêtre, traite cette publication, puis poursuit avec les suivantes. Sans fenêtre ouverte, le parcours commence à la première publication chargée sur la page.
@@ -35,7 +60,7 @@ Extension Chrome qui invite, depuis une Page Facebook que vous administrez, les 
 1. Téléchargez le zip de la dernière version dans l'onglet **Releases** (colonne de droite) et décompressez-le.
 2. Ouvrez `chrome://extensions`, activez le **mode développeur**.
 3. **Charger l'extension non empaquetée**, puis choisissez le dossier qui contient `manifest.json`.
-4. Ouvrez votre Page Facebook (Facebook en français, en anglais ou en espagnol), cliquez sur l'icône de l'extension, lancez.
+4. Ouvrez votre Page Facebook (Facebook dans l'une de ces 8 langues), cliquez sur l'icône de l'extension, lancez.
 
 Si vous aviez une ancienne version installée, désactivez-la d'abord pour éviter deux instances.
 
@@ -49,7 +74,7 @@ En cas de problème, ouvrez la popup, cliquez sur **« Copier le diagnostic de l
 
 ## Limites connues
 
-- Testée en conditions réelles sur Facebook en **français**, en **anglais** et en **espagnol**. Les autres langues de Facebook ne sont pas prises en charge pour l'instant (la détection s'appuie sur des libellés précis). Facebook modifie souvent sa page : une mise à jour peut casser la détection (le diagnostic aide à corriger).
+- Testée en conditions réelles sur Facebook en **français**, **anglais**, **espagnol**, **italien**, **allemand**, **portugais**, **russe** et **arabe**, avec une invitation envoyée et confirmée dans chaque langue. Les autres langues de Facebook ne sont pas prises en charge (la détection s'appuie sur des libellés précis). Facebook modifie souvent sa page : une mise à jour peut casser la détection (le diagnostic aide à corriger).
 - Fenêtre à catégorie unique sans onglets : prévue mais peu vérifiée en conditions réelles.
 
 ## Historique
