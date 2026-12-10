@@ -47,13 +47,44 @@ L'extension n'a pas besoin de savoir quelle interface affiche votre Page. Les de
 
 ## Fonctionnement
 
-- Deux modes : **Une publication** ou **Toute la Page** (parcours automatique du fil).
-- Interface en **8 langues** (français, anglais, espagnol, italien, allemand, portugais, russe, arabe) : drapeaux en haut de la popup (par défaut, la langue de Chrome).
-- Détection automatique, aucun calibrage.
+- Deux modes : **Toute la Page** (parcours automatique du fil) ou **Une publication**.
+- Interface en **8 langues** (français, anglais, espagnol, italien, allemand, portugais, russe, arabe) : drapeaux en haut de la fenêtre de l'extension (par défaut, la langue de Chrome).
+- Détection automatique, aucun calibrage, quelle que soit l'interface de la Page.
 - Chaque lancement recontrôle les publications sans rien mémoriser : de nouvelles réactions ont pu arriver. Les personnes déjà invitées sont ignorées.
-- **Choisir la publication de départ :** en mode « Toute la Page », ouvrez d'abord la fenêtre des réactions de la publication par laquelle vous voulez commencer, puis lancez le parcours depuis la popup. L'extension referme la fenêtre, traite cette publication, puis poursuit avec les suivantes. Sans fenêtre ouverte, le parcours commence à la première publication chargée sur la page.
-- Sécurité : aucun clic n'est envoyé tant que la fenêtre n'est pas reconnue comme une vraie fenêtre de réactions ; seuls les boutons « Inviter » de cette fenêtre sont cliqués.
-- Pause, arrêt, plafond réglable, compteurs et panneau de suivi sur la page.
+- Sécurité : aucun clic n'est envoyé tant que la fenêtre n'est pas reconnue comme une vraie fenêtre de réactions ; seuls les boutons « Inviter » de cette fenêtre sont cliqués. Les réactions des commentaires ne sont jamais ouvertes, et un sondage est traité sans jamais toucher au vote.
+
+## Utilisation
+
+### Toute la Page
+
+1. Ouvrez votre Page sur facebook.com, en agissant en tant que Page. Fermez toute fenêtre Facebook ouverte (messages, notifications, réactions).
+2. Cliquez sur l'icône de l'extension, choisissez la limite d'invitations (100 par défaut), puis **Lancer les invitations sur la Page**.
+3. La fenêtre de l'extension se ferme. Le parcours commence par la première publication de la Page et suit l'ordre du fil. Pour chaque publication, l'extension ouvre ses statistiques, puis la liste des réactions. Elle sélectionne « Toutes », invite chaque personne qui peut l'être, puis revient au fil.
+4. Suivez l'avancement dans le panneau en bas à droite de Facebook. Vous pouvez le déplacer et le réduire. **Pause**, **Arrêter** et **Passer cette publication** sont toujours disponibles.
+5. Quand la limite est atteinte, **Reprendre (+N)** ajoute la même quantité et continue au même endroit, sans revenir au début.
+
+Laissez l'onglet Facebook visible pendant le parcours. Dans un onglet en arrière-plan, Chrome ralentit la page, et le parcours avance beaucoup moins vite.
+
+### Une publication
+
+1. Ouvrez la liste des réactions de la publication, et non celle d'un commentaire. Cliquez sur les emojis de réaction sous la publication ou, si votre Page ne les affiche pas, ouvrez les statistiques de la publication puis cliquez sur ses emojis.
+2. Laissez cette fenêtre ouverte, cliquez sur l'icône de l'extension, puis sur **Lancer les invitations**.
+3. L'extension sélectionne « Toutes » si besoin, fait défiler la liste jusqu'au bout et invite chaque personne qui peut l'être. Le maximum de ce mode se règle dans **Réglages avancés** (0 = pas de plafond propre à l'extension).
+
+### Réglages avancés
+
+- **Délai entre deux clics :** 2 500 ms par défaut, de 1 000 à 30 000 ms.
+- **Maximum du mode « Une publication ».**
+- **Pilotage automatisé par Claude :** réservé aux tests de développement. Laissez cette case décochée.
+
+### Si l'extension se met en pause
+
+Le panneau explique toujours la cause et ce qu'il faut faire. Les cas les plus courants :
+
+- **Une autre fenêtre Facebook est ouverte** (par exemple l'annonce d'une mise à jour de votre Page) : fermez-la, puis cliquez sur **Reprendre**.
+- **La fenêtre des réactions a disparu ou a changé** : vérifiez qu'elle est toujours ouverte, puis cliquez sur **Reprendre**.
+- **Vous avez quitté la Page de départ** : revenez sur la Page, puis cliquez sur **Reprendre**.
+- **Facebook semble limiter les invitations** : arrêtez-vous et patientez. Insister peut prolonger la restriction.
 
 ## Installation (mode développeur)
 
@@ -66,7 +97,7 @@ Si vous aviez une ancienne version installée, désactivez-la d'abord pour évit
 
 ## Confidentialité
 
-Aucune donnée n'est envoyée sur Internet, aucune publication ni aucun nom n'est mémorisé. Seuls des réglages locaux (délai, plafond, langue choisie) sont conservés dans Chrome.
+Aucune donnée n'est envoyée sur Internet, aucune publication ni aucun nom n'est mémorisé. Seuls des réglages locaux (délai, plafond, langue choisie) et le dernier rapport de diagnostic, anonymisé, sont conservés dans Chrome.
 
 ## Support et diagnostic
 
@@ -75,7 +106,7 @@ En cas de problème, ouvrez la popup, cliquez sur **« Copier le diagnostic de l
 ## Limites connues
 
 - Testée en conditions réelles sur Facebook en **français**, **anglais**, **espagnol**, **italien**, **allemand**, **portugais**, **russe** et **arabe**, avec une invitation envoyée et confirmée dans chaque langue. Les autres langues de Facebook ne sont pas prises en charge (la détection s'appuie sur des libellés précis). Facebook modifie souvent sa page : une mise à jour peut casser la détection (le diagnostic aide à corriger).
-- Fenêtre à catégorie unique sans onglets : prévue mais peu vérifiée en conditions réelles.
+- Une publication dont Facebook ne fournit pas de statistiques et qui n'affiche pas ses réactions dans le fil ne peut pas être traitée : elle est mise de côté et comptée dans les anomalies du volet « Détails ».
 
 ## Historique
 
