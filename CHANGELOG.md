@@ -1,5 +1,13 @@
 # Historique des modifications
 
+## 3.0.43 — 2026-12-17 — Abandon anticipé sur une publication devenue inaccessible
+
+Correctif de comportement, suite à un plantage apparent relevé en direct (vidéo fournie, TheQueenIsDeadRecords, 17/12/2026).
+
+- **Avant** : quand une publication devient inaccessible (contenu supprimé ou visibilité modifiée par son propriétaire) pendant le parcours, cliquer sur son icône des vues menait à la page d'erreur native de Facebook (« Ce contenu n'est pas disponible pour le moment… »), qui ne contient ni graphique ni barre de réaction. L'extension attendait les 35 s complètes du délai normal avant d'abandonner la publication — donnant l'impression, pendant cette attente, que le parcours était bloqué.
+- **Après** : si la page Statistiques reste totalement vide (aucun graphique, aucune barre « Voir qui a réagi » nulle part dans le document) pendant 12 s, la publication est abandonnée immédiatement et le parcours continue avec la suivante — sans attendre le reste des 35 s. Le reste du comportement (réessai unique en fin de fil, comptage des échecs, pause de sécurité après trois échecs consécutifs) est inchangé.
+- Aucun changement pour une page qui charge normalement : le graphique ou la barre de réaction apparaît largement avant ce délai dans tous les cas déjà observés.
+
 ## 3.0.42 — 2026-12-10 — Explication du mode « Une publication » précisée
 
 Texte seulement, sans aucun changement de fonctionnement.

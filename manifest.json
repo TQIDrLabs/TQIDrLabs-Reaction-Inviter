@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TQIDr Labs Reaction Inviter",
   "short_name": "TQIDr Inviter",
-  "version": "3.0.42",
+  "version": "3.0.43",
   "description": "Invite les personnes qui ont réagi aux publications de votre Page Facebook. Projet indépendant, non affilié à Meta.",
   "permissions": [
     "activeTab",

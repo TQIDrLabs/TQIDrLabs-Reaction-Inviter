@@ -2047,6 +2047,16 @@
   const REACTION_NO_MODAL_WAIT_MS = 6000;   // 2.24.9.6 : 1,5 s était trop court si Facebook met du temps à afficher la fenêtre // 2.24.2 : 100 ms était trop court (latence réseau). Attente seule, aucun clic.
   const REACTION_DIALOG_POLL_MS = 300;
   const REACTION_DIALOG_LOADING_MAX_MS = 30000; // seulement si une modale est visible.
+  // 3.0.43 — Page Statistiques restée totalement vide (aucun graphique, aucune
+  // barre « Voir qui a réagi » nulle part dans le document) pendant ce délai :
+  // on ne joue plus les 35 s complètes de REACTION_DEADLINE avant d'abandonner.
+  // Preuve en direct (TheQueenIsDeadRecords, 17/12/2026) : une publication dont
+  // la visibilité a changé ou qui a été supprimée atterrit, via le clic sur
+  // l'icône des vues, sur la page d'erreur native de Facebook (« Ce contenu
+  // n'est pas disponible pour le moment… ») — qui ne contient ni graphique ni
+  // barre de réaction et ne les affichera jamais, quel que soit le temps
+  // d'attente. Abandon anticipé pour ne pas bloquer le parcours inutilement.
+  const STATS_PAGE_EMPTY_MAX_MS = 12000;
   const foreignModalHint = /(?:a gagné \d+ badges?|mes badges|badge auteur|profil de badges|author badge|earned a badge|supprimer l['’]option|supprimer cette option|voulez-vous vraiment supprimer|delete poll option|remove this option)/i;
 
   async function awaitReactionsAfterClick(id, previousModals) {
@@ -2170,7 +2180,7 @@
     // page Statistiques et n'aura JAMAIS de barre : on le détecte (deux
     // lectures concordantes à ≥ 600 ms d'écart) au lieu d'attendre 35 s.
     let reactionDeadline=Date.now()+35000;
-    let zeroSince=0, lastZeroCheck=0, deadlineTick=Date.now(), zeroContradictionLogged=false;
+    let zeroSince=0, lastZeroCheck=0, deadlineTick=Date.now(), zeroContradictionLogged=false, emptyStatsSince=0;
     while (!opener && Date.now()<reactionDeadline) {
       // 3.0.18 — Onglet masqué : Facebook n'affiche plus rien de neuf, le
       // temps passé en arrière-plan ne compte pas dans le délai d'échec.
@@ -2181,6 +2191,24 @@
       post=rescope();
       if (!post) throw new Error('La publication a été remplacée par Facebook et ne peut plus être identifiée sans ambiguïté. Aucun clic tenté.');
       opener=findReactionOpener(post);
+      // 3.0.43 — Détection anticipée d'une page Statistiques inaccessible
+      // (contenu supprimé ou dont la visibilité a changé) : tant que ni
+      // graphique ([role="progressbar"]) ni barre de réaction nulle part dans
+      // le document ne sont jamais apparus, la portée reste document.body
+      // (voir mainArticleOnAwayPage). Une page qui charge normalement affiche
+      // l'un des deux bien avant ce délai ; une page d'erreur ne les affichera
+      // jamais, quelle que soit l'attente restante.
+      if (!opener && state.onPageDetour) {
+        const statsShellEmpty = post===document.body && !document.querySelector('[role="progressbar"]');
+        if (statsShellEmpty) {
+          if (!emptyStatsSince) emptyStatsSince=Date.now();
+          else if (Date.now()-emptyStatsSince>=STATS_PAGE_EMPTY_MAX_MS) {
+            throw new Error(`Le pictogramme de réaction n’est plus identifiable sur cette publication : page Statistiques restée vide après ${Math.round(STATS_PAGE_EMPTY_MAX_MS/1000)} s (contenu probablement supprimé ou devenu inaccessible). Aucun clic tenté.`);
+          }
+        } else {
+          emptyStatsSince=0;
+        }
+      }
       if (!opener && state.onPageDetour && Date.now()-lastZeroCheck>=300) {
         lastZeroCheck=Date.now();
         // 3.0.24/3.0.25 — « 0 Réactions » seul ne suffit jamais. Ici, on
